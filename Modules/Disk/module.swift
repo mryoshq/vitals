@@ -301,6 +301,7 @@ public class Disk: Module {
             self.summaryCallback(nil)
             return
         }
+        RelayBridge.shared.updateDiskCapacity(usedFraction: d.percentage, freeBytes: d.free)
         
         self.portalView.utilizationCallback(d)
         self.notificationsView.utilizationCallback(d.percentage)
@@ -368,6 +369,7 @@ public class Disk: Module {
         guard let d = value.first(where: { $0.mediaName == selectedDisk }) ?? value.first(where: { $0.root }) else {
             return
         }
+        RelayBridge.shared.updateDiskActivity(readBps: d.activity.read, writeBps: d.activity.write)
         
         self.portalView.activityCallback(d)
         

@@ -66,6 +66,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
 
         self.defaultValues()
         self.icon()
+        RelayBridge.shared.start()
 
         NotificationCenter.default.addObserver(self, selector: #selector(self.listenForAppPause), name: .pause, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(self.handleToggleSettings), name: .toggleSettings, object: nil)
@@ -75,6 +76,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
     }
 
     func applicationWillTerminate(_ aNotification: Notification) {
+        RelayBridge.shared.stop()
         self.popupHotKeys = nil
         modules.forEach { $0.terminate() }
         DB.shared.flush()

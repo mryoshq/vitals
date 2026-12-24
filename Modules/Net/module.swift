@@ -250,6 +250,7 @@ public class Network: Module {
     
     private func usageCallback(_ raw: Network_Usage?) {
         guard let value = raw, self.enabled else { return }
+        RelayBridge.shared.updateNetwork(downBps: value.bandwidth.download, upBps: value.bandwidth.upload)
         
         self.popupView.usageCallback(value)
         self.portalView.usageCallback(value)

@@ -125,6 +125,15 @@ public class Battery: Module {
     
     private func usageCallback(_ raw: Battery_Usage?) {
         guard let value = raw, self.enabled else { return }
+        let powerWatts = value.isBatteryPowered ? abs(value.batteryPower) : (value.adapterPower > 0 ? value.adapterPower : abs(value.batteryPower))
+        RelayBridge.shared.updateBattery(
+            present: value.available ?? true,
+            level: value.level,
+            isBatteryPowered: value.isBatteryPowered,
+            isCharging: value.isCharging,
+            watts: powerWatts,
+            tempC: value.temperature
+        )
         
         self.popupView.usageCallback(value)
         self.portalView.loadCallback(value)

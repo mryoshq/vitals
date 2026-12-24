@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#0c0f0e" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#f4f7f5" media="(prefers-color-scheme: light)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Vitals">
+  <title>Vitals | Live Mac Telemetry</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png">
+  <link rel="icon" type="image/svg+xml" href="/icon.svg">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <a href="#dashboard" class="skip-link visually-hidden">Skip to telemetry</a>
+
+  <div class="shell">
+    <header class="topbar">
+      <div class="identity">
+        <img src="/apple-touch-icon.png" alt="" width="30" height="30" class="brand-mark">
+        <div>
+          <h1 id="host-name">Vitals</h1>
+          <p class="live-meta">
+            <span id="status-dot" class="status-dot" aria-hidden="true"></span>
+            <span id="status-text">Connecting to relay</span>
+          </p>
+        </div>
+      </div>
+      <button type="button" id="open-controls" class="ghost-btn" aria-haspopup="dialog">
+        Controls
+      </button>
+    </header>
+
+    <main id="dashboard" tabindex="-1" class="stack">
+      <section class="panel telemetry-panel" aria-labelledby="telemetry-heading">
+        <div class="panel-head">
+          <h2 id="telemetry-heading">System vitals</h2>
+          <span id="thermal-peak" class="subtle-metric">--</span>
+        </div>
+
+        <div class="metric-grid" role="list">
+          <article class="metric-cell" role="listitem">
+            <span class="metric-name">Temps</span>
+            <strong id="m-temps" class="metric-value">-- / --</strong>
+            <span class="metric-sub">CPU / GPU</span>
+          </article>
+          <article class="metric-cell" role="listitem">
+            <span class="metric-name">GPU</span>
+            <strong id="m-gpu" class="metric-value">--%</strong>
+            <span id="m-gpu-sub" class="metric-sub">Apple Silicon</span>
+          </article>
+          <article class="metric-cell" role="listitem">
+            <span class="metric-name">CPU</span>
+            <strong id="m-cpu" class="metric-value">--%</strong>
+            <span id="m-cpu-sub" class="metric-sub">User / Sys</span>
+          </article>
+          <article class="metric-cell" role="listitem">
+            <span class="metric-name">Memory</span>
+            <strong id="m-ram" class="metric-value">--%</strong>
+            <span id="m-ram-sub" class="metric-sub">Pressure --</span>
+          </article>
+        </div>
+
+        <figure class="sparkline-wrap">
+          <svg id="sparkline" class="sparkline" viewBox="0 0 360 76" preserveAspectRatio="none" role="img" aria-labelledby="sparkline-title">
+            <title id="sparkline-title">Recent CPU temperature and load history</title>
+            <g id="spark-grid" class="spark-grid" aria-hidden="true"></g>
+            <path id="spark-temp-area" class="spark-area" d=""></path>
+            <path id="spark-temp-line" class="spark-line-temp" d=""></path>
+            <path id="spark-cpu-line" class="spark-line-cpu" d=""></path>
+          </svg>
+          <figcaption class="spark-legend">
+            <span><i class="swatch swatch-temp" aria-hidden="true"></i>CPU temp</span>
+            <span><i class="swatch swatch-cpu" aria-hidden="true"></i>CPU load</span>
+            <span id="spark-window" class="spark-window">Waiting for history</span>
+          </figcaption>
+        </figure>
+      </section>
+
+      <section class="panel" aria-labelledby="cooling-heading">
+        <div class="panel-head">
+          <h2 id="cooling-heading">Fans and cooling</h2>
+          <span id="fan-status-badge" class="pill">Read-only</span>
+        </div>
+
+        <div id="fan-list" class="fan-list">
+          <p class="empty-note">Waiting for fan telemetry from Vitals on your Mac.</p>
+        </div>
+
+        <div class="fan-presets" role="group" aria-label="All fans preset">
+          <button type="button" class="preset-btn" data-action="auto">Auto</button>
+          <button type="button" class="preset-btn" data-action="curve">Curve</button>
+          <button type="button" class="preset-btn preset-turbo" data-action="turbo">Turbo</button>
+        </div>
+        <p id="fan-command-note" class="helper-note"></p>
+      </section>
+
+      <section class="panel" aria-labelledby="quota-heading">
+        <div class="panel-head">
+          <h2 id="quota-heading">AI quotas</h2>
+          <span id="quota-age" class="subtle-metric">Not linked</span>
+        </div>
+
+        <div id="quota-content" class="quota-grid">
+          <p class="empty-note">Configure the same Relay URL and Ingest Token in QuotaBar Settings to stream Claude and Antigravity limits here.</p>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="io-heading">
+        <div class="panel-head">
+          <h2 id="io-heading">Power, storage, network</h2>
+        </div>
+
+        <div class="io-grid">
+          <div class="io-cell">
+            <span class="metric-name">Battery</span>
+            <strong id="m-battery" class="io-value">--</strong>
+            <span id="m-battery-sub" class="metric-sub">--</span>
+          </div>
+          <div class="io-cell">
+            <span class="metric-name">Disk free</span>
+            <strong id="m-disk" class="io-value">--</strong>
+            <span id="m-disk-sub" class="metric-sub">--</span>
+          </div>
+          <div class="io-cell">
+            <span class="metric-name">Network</span>
+            <strong id="m-net" class="io-value">--</strong>
+            <span id="m-net-sub" class="metric-sub">--</span>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="foot">
+      <span>Tailscale private relay</span>
+      <span id="ntfy-status">Alerts: --</span>
+    </footer>
+  </div>
+
+  <div id="announcer" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>
+
+  <dialog id="controls-dialog" class="modal" closedby="any" aria-labelledby="controls-title">
+    <div class="modal-head">
+      <h1 id="controls-title">Relay controls</h1>
+      <button type="button" id="close-controls" class="ghost-btn">Close</button>
+    </div>
+
+    <form id="token-form" class="modal-body" method="dialog">
+      <label for="control-token-input">Control token</label>
+      <p id="control-token-hint" class="helper-note">
+        Stored locally in this browser only. Required to send Auto, Curve, or Turbo fan presets and test alerts.
+      </p>
+      <input
+        id="control-token-input"
+        type="password"
+        autocomplete="off"
+        spellcheck="false"
+        aria-describedby="control-token-hint"
+        placeholder="Paste VITALS_CONTROL_TOKEN from server .env"
+        autofocus
+      >
+
+      <div class="modal-actions">
+        <button type="submit" value="save" class="primary-btn">Save token</button>
+        <button type="button" id="clear-token-btn" class="ghost-btn">Clear</button>
+      </div>
+    </form>
+
+    <div class="modal-divider"></div>
+
+    <div class="modal-body">
+      <div class="test-row">
+        <div>
+          <strong class="row-title">Private ntfy alerts</strong>
+          <p class="helper-note">Verify background push reaches your iPhone over Tailscale.</p>
+        </div>
+        <button type="button" id="send-test-alert" class="ghost-btn">Send test</button>
+      </div>
+      <p id="modal-feedback" class="helper-note" role="status"></p>
+    </div>
+  </dialog>
+
+  <script src="/app.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,51 @@
+services:
+  ntfy:
+    image: binwiederhier/ntfy:v2.11.0
+    container_name: vitals-ntfy
+    restart: unless-stopped
+    command: ["serve"]
+    environment:
+      TZ: ${TZ:-UTC}
+      NTFY_BASE_URL: ${NTFY_BASE_URL:-https://example.ts.net:8443}
+      NTFY_UPSTREAM_BASE_URL: https://ntfy.sh
+      NTFY_BEHIND_PROXY: "true"
+      NTFY_AUTH_FILE: /var/lib/ntfy/user.db
+      NTFY_AUTH_DEFAULT_ACCESS: deny-all
+      NTFY_CACHE_FILE: /var/cache/ntfy/cache.db
+      NTFY_CACHE_DURATION: 24h
+      NTFY_ATTACHMENT_CACHE_DIR: /var/cache/ntfy/attachments
+      NTFY_ENABLE_LOGIN: "true"
+      NTFY_ENABLE_SIGNUP: "false"
+    volumes:
+      - ./ntfy-data:/var/lib/ntfy
+      - ./ntfy-cache:/var/cache/ntfy
+    ports:
+      # Bound strictly to loopback; expose ONLY inside Tailscale via `tailscale serve`.
+      - "127.0.0.1:${NTFY_PORT:-8788}:80"
+
+  vitals-relay:
+    build: .
+    container_name: vitals-relay
+    restart: unless-stopped
+    depends_on:
+      - ntfy
+    environment:
+      TZ: ${TZ:-UTC}
+      LISTEN_ADDR: ":8787"
+      STATE_PATH: /data/state.json
+      VITALS_INGEST_TOKEN: ${VITALS_INGEST_TOKEN:?Run ./setup.sh to generate VITALS_INGEST_TOKEN}
+      VITALS_CONTROL_TOKEN: ${VITALS_CONTROL_TOKEN:-}
+      NTFY_INTERNAL_URL: http://ntfy:80
+      NTFY_TOPIC: ${NTFY_TOPIC:-vitals-alerts}
+      NTFY_TOKEN: ${NTFY_TOKEN:-}
+      OVERHEAT_TEMP_C: ${OVERHEAT_TEMP_C:-90}
+      OVERHEAT_DURATION_SEC: ${OVERHEAT_DURATION_SEC:-30}
+      RAM_CRITICAL_DURATION_SEC: ${RAM_CRITICAL_DURATION_SEC:-30}
+      LOW_BATTERY_PERCENT: ${LOW_BATTERY_PERCENT:-15}
+      QUOTA_LOW_PERCENT: ${QUOTA_LOW_PERCENT:-20}
+      ALERT_COOLDOWN_SEC: ${ALERT_COOLDOWN_SEC:-900}
+    volumes:
+      - ./relay-data:/data
+    ports:
+      # Bound strictly to loopback; expose ONLY inside Tailscale via `tailscale serve`.
+      - "127.0.0.1:${RELAY_PORT:-8787}:8787"

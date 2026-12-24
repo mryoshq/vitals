@@ -107,7 +107,8 @@ public class Store {
     
     public func export(to url: URL) {
         guard let id = Bundle.main.bundleIdentifier,
-              let dictionary = self.defaults.persistentDomain(forName: id) else { return }
+              var dictionary = self.defaults.persistentDomain(forName: id) else { return }
+        dictionary.removeValue(forKey: RelayBridge.tokenKey)
         NSDictionary(dictionary: dictionary).write(to: url, atomically: true)
     }
     

@@ -189,6 +189,7 @@ public class GPU: Module {
             self.summaryCallback(nil)
             return
         }
+        RelayBridge.shared.updateGPU(utilization: utilization)
         self.summaryCallback(utilization)
         
         self.popupView.loadCallback(selectedGPU)

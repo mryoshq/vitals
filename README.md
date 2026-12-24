@@ -1,8 +1,10 @@
 <p align="center">
-  <img src="assets/brand/icon_1024.png" width="128" height="128" alt="Vitals app icon">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/vitals-lockup-transparent-light-text.png">
+    <source media="(prefers-color-scheme: light)" srcset="assets/brand/vitals-lockup-transparent-dark-text.png">
+    <img src="assets/brand/vitals-lockup-transparent-dark-text.png" width="380" alt="Vitals">
+  </picture>
 </p>
-
-<h1 align="center">Vitals</h1>
 
 <p align="center">
   <strong>Lean, native macOS menu bar hardware telemetry &amp; active SMC fan control for Apple Silicon.</strong><br>
@@ -26,6 +28,7 @@ Vitals is a streamlined, de-bloated fork of [exelban/stats](https://github.com/e
 - **Active Fan Control + Sensor Curves**: Control Apple Silicon fans (`Auto`, `Manual` constant RPM slider, `Curve` sensor-based automatic ramp with configurable Start/Max °C + hysteresis deadband, `Off`, `Turbo`, and multi-fan sync). Fans automatically return to macOS automatic control on sleep and app exit.
 - **Full Hardware Suite (Toggleable)**: CPU (P/E/S cores, frequency, top processes), GPU (IOReport render/tiler/utilization), RAM (pressure, swap, top processes), Sensors (SMC + Apple Silicon IOHID + IOReport watts + Fans), Disk (NVMe SMART + I/O), Network, Battery, Bluetooth, and World Clock.
 - **Zero Bloat & Zero Phone-Home**: Removed upstream cloud SaaS/MQTT remote telemetry, donation popups, custom updater endpoints, WidgetKit/Xcode extensions, legacy LaunchAtLogin helpers, and static LevelDB C++ archives (replaced with native macOS `SQLite3`).
+- **Optional Tailscale iPhone Dashboard & Private `ntfy` Alerts**: Opt-in self-hosted Go + Docker Compose relay (`relay/`) with zero-port-forwarding Tailscale HTTPS, live SSE mobile PWA, QuotaBar limits, opt-in remote fan presets (`Auto | Curve | Turbo`, off by default), and private `ntfy` overheat/RAM/battery/quota alerts.
 - **Compiles with Apple Command Line Tools Only**: No full `Xcode.app` required — builds cleanly with `swift build` and `swift test`.
 
 ---
@@ -64,6 +67,16 @@ brew upgrade --cask mryoshq/tap/vitals
 
 ---
 
+## Self-Hosted Tailscale Relay & Private `ntfy` Alerts (Optional)
+
+Monitor your Mac live from your iPhone over private Tailscale HTTPS and receive overheat, critical RAM pressure, low battery, and QuotaBar alerts via self-hosted private `ntfy` (`$0/yr`, zero public ports):
+
+1. Deploy `relay/` on your Linux/Docker server with `./setup.sh` (see [`relay/README.md`](relay/README.md)).
+2. Open **Vitals -> Settings -> Tailscale Relay**, enable **Enable live relay**, and enter your server's `https://<host>.ts.net` URL + `VITALS_INGEST_TOKEN`.
+3. Optionally enable **Allow remote fan control** (off by default) to switch between `Auto`, `Curve`, and `Turbo` from your iPhone using your separate `VITALS_CONTROL_TOKEN`.
+
+---
+
 ## Build From Source
 
 Requires macOS 14+ (Apple Silicon) and Xcode Command Line Tools (`swift` 6.0+).
@@ -78,7 +91,7 @@ swift test
 To build release `.dmg`, `.zip`, `SHA256SUMS.txt`, and the Homebrew Cask formula:
 
 ```bash
-./scripts/release.sh 1.0.0
+./scripts/release.sh 1.1.0
 ```
 
 ---

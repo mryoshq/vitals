@@ -149,6 +149,13 @@ public class RAM: Module {
     
     private func loadCallback(_ raw: RAM_Usage?) {
         guard let value = raw, self.enabled else { return }
+        RelayBridge.shared.updateRAM(
+            usedBytes: value.used,
+            totalBytes: value.total,
+            usageFraction: value.usage,
+            pressure: value.pressure.value,
+            swapBytes: value.swap.used
+        )
         
         self.popupView.loadCallback(value)
         self.portalView.callback(value)

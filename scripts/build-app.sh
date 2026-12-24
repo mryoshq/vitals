@@ -95,9 +95,9 @@ ${ICON_PLIST}
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>${VITALS_VERSION:-1.0.0}</string>
+    <string>${VITALS_VERSION:-1.1.0}</string>
     <key>CFBundleVersion</key>
-    <string>${VITALS_BUILD:-1}</string>
+    <string>${VITALS_BUILD:-2}</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>LSUIElement</key>

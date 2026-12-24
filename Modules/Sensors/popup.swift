@@ -621,6 +621,7 @@ internal class FanView: NSStackView {
         NotificationCenter.default.addObserver(self, selector: #selector(self.syncFanSpeed), name: .syncFansControl, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(self.changeHelperState), name: .fanHelperState, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(self.controlCallback), name: .toggleFanControl, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(self.handleRemoteFanStateDidChange(_:)), name: .remoteFanStateDidChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(self.recheckHelperState), name: NSApplication.didBecomeActiveNotification, object: nil)
         
         if let fanMode = self.fan.customMode, self.speedState && fanMode != FanMode.automatic {
@@ -688,6 +689,7 @@ internal class FanView: NSStackView {
         NotificationCenter.default.removeObserver(self, name: .syncFansControl, object: nil)
         NotificationCenter.default.removeObserver(self, name: .fanHelperState, object: nil)
         NotificationCenter.default.removeObserver(self, name: .toggleFanControl, object: nil)
+        NotificationCenter.default.removeObserver(self, name: .remoteFanStateDidChange, object: nil)
         NotificationCenter.default.removeObserver(self, name: NSApplication.didBecomeActiveNotification, object: nil)
     }
     
@@ -1224,6 +1226,36 @@ internal class FanView: NSStackView {
         
         self.sliderCallback(slider)
     }
+
+    @objc private func handleRemoteFanStateDidChange(_ notification: Notification) {
+        guard let action = notification.userInfo?["action"] as? String else { return }
+        let targetFanId = (notification.userInfo?["fanId"] as? Int) ?? -1
+        guard targetFanId < 0 || targetFanId == self.fan.id else { return }
+
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.curveConfig = FanCurveConfig.load(fanId: self.fan.id)
+            switch action {
+            case "auto":
+                self.fan.mode = .automatic
+                self.modeButtons?.applyVisualPreset("auto")
+                self.toggleCurveView(false)
+                self.toggleControlView(false)
+            case "curve":
+                self.fan.mode = .forced
+                self.modeButtons?.applyVisualPreset("curve")
+                self.toggleControlView(false)
+                self.toggleCurveView(true)
+            case "turbo":
+                self.fan.mode = .forced
+                self.modeButtons?.applyVisualPreset("turbo")
+                self.toggleCurveView(false)
+                self.toggleControlView(false)
+            default:
+                break
+            }
+        }
+    }
     
     public func update(_ value: Fan) {
         DispatchQueue.main.async(execute: {
@@ -1548,6 +1580,25 @@ private class ModeButtons: NSStackView {
             self.offBtn.state = .off
             self.turboBtn.state = .off
             self.callback(.forced)
+        }
+    }
+
+    public func applyVisualPreset(_ action: String) {
+        switch action {
+        case "auto":
+            self.modes.change(auto: true)
+            self.offBtn.state = .off
+            self.turboBtn.state = .off
+        case "curve":
+            self.modes.change(curve: true)
+            self.offBtn.state = .off
+            self.turboBtn.state = .off
+        case "turbo":
+            self.modes.change()
+            self.offBtn.state = .off
+            self.turboBtn.state = .on
+        default:
+            break
         }
     }
 }

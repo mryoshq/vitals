@@ -183,6 +183,7 @@ public class CPU: Module {
     
     private func loadCallback(_ raw: CPU_Load?) {
         guard let value = raw, self.enabled else { return }
+        RelayBridge.shared.updateCPU(total: value.totalUsage, user: value.userLoad, system: value.systemLoad)
         
         self.popupView.loadCallback(value)
         self.portalView.callback(value)

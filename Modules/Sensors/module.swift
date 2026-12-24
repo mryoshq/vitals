@@ -86,6 +86,11 @@ public class Sensors: Module {
         }
         
         self.setReaders([self.sensorsReader])
+        NotificationCenter.default.addObserver(self, selector: #selector(self.handleRemoteFanCommand(_:)), name: .remoteFanCommand, object: nil)
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self, name: .remoteFanCommand, object: nil)
     }
     
     public override func willTerminate() {
@@ -109,6 +114,7 @@ public class Sensors: Module {
         guard let value = raw, self.enabled else { return }
         
         FanCurveController.shared.evaluate(sensors: value.sensors)
+        self.publishToRelay(value.sensors)
         self.popupView.usageCallback(value.sensors)
         self.portalView.usageCallback(value.sensors)
         self.notificationsView.usageCallback(value.sensors)
@@ -160,6 +166,120 @@ public class Sensors: Module {
                 widget.setValue(value.sensors.contains(where: { $0 is Fan && !$0.isComputed && $0.value > 0 }))
             default: break
             }
+        }
+    }
+
+    private func publishToRelay(_ sensors: [Sensor_p]) {
+        let cpuTemp = sensors.first(where: { $0.key == "Average CPU" && $0.value > 0 })?.value
+            ?? sensors.first(where: { $0.key == "Hottest CPU" && $0.value > 0 })?.value
+            ?? sensors.filter({ $0.group == .CPU && $0.type == .temperature && $0.value > 0 && $0.value < 130 }).map(\.value).max()
+
+        let gpuTemp = sensors.first(where: { $0.key == "Average GPU" && $0.value > 0 })?.value
+            ?? sensors.first(where: { $0.key == "Hottest GPU" && $0.value > 0 })?.value
+            ?? sensors.filter({ $0.group == .GPU && $0.type == .temperature && $0.value > 0 && $0.value < 130 }).map(\.value).max()
+
+        let gpuPower = sensors.first(where: { $0.group == .GPU && $0.type == .power && $0.value >= 0 })?.value
+
+        let fanSnapshots: [RelayFanSnapshot] = sensors.compactMap { sensor in
+            guard let fan = sensor as? Fan, !fan.isComputed else { return nil }
+            let curve = FanCurveConfig.load(fanId: fan.id)
+            let mode: String
+            if curve.enabled {
+                mode = "curve"
+            } else if fan.mode.isAutomatic {
+                mode = "auto"
+            } else if fan.customSpeed == 0 || fan.value <= 50 {
+                mode = "off"
+            } else if fan.maxSpeed > 0 && ((fan.customSpeed != nil && Double(fan.customSpeed!) >= fan.maxSpeed - 50) || fan.value >= fan.maxSpeed - 150) {
+                mode = "turbo"
+            } else {
+                mode = "manual"
+            }
+            return RelayFanSnapshot(
+                id: fan.id,
+                name: fan.name,
+                rpm: Int(fan.value.rounded()),
+                minRpm: Int(fan.minSpeed.rounded()),
+                maxRpm: Int(fan.maxSpeed.rounded()),
+                mode: mode,
+                curveSensor: curve.enabled ? curve.sensorKey : nil,
+                curveStartC: curve.enabled ? curve.startTemp : nil,
+                curveMaxC: curve.enabled ? curve.maxTemp : nil
+            )
+        }
+
+        RelayBridge.shared.updateSensors(
+            cpuTempC: cpuTemp,
+            gpuTempC: gpuTemp,
+            gpuPowerW: gpuPower,
+            fans: fanSnapshots
+        )
+    }
+
+    @objc private func handleRemoteFanCommand(_ notification: Notification) {
+        guard RelayBridge.shared.remoteControlEnabled, SMCHelper.shared.isInstalled else { return }
+        guard let action = notification.userInfo?["action"] as? String else { return }
+        guard action == "auto" || action == "curve" || action == "turbo" else { return }
+        let requestedFanId = (notification.userInfo?["fanId"] as? Int) ?? -1
+
+        guard let allSensors = self.sensorsReader?.list.sensors else { return }
+        let allFans = allSensors.compactMap { $0 as? Fan }.filter { !$0.isComputed && $0.maxSpeed > $0.minSpeed }
+        let targetFans = allFans.filter { requestedFanId < 0 || $0.id == requestedFanId }
+        guard !targetFans.isEmpty else { return }
+
+        for fan in targetFans {
+            var curve = FanCurveConfig.load(fanId: fan.id)
+            switch action {
+            case "auto":
+                curve.enabled = false
+                curve.save(fanId: fan.id)
+                Store.shared.set(key: "fan_\(fan.id)_mode", value: FanMode.automatic.rawValue)
+                SMCHelper.shared.setFanMode(fan.id, mode: FanMode.automatic.rawValue)
+                FanCurveController.shared.resetCache(for: fan.id)
+            case "curve":
+                curve.enabled = true
+                curve.save(fanId: fan.id)
+                Store.shared.set(key: "fan_\(fan.id)_mode", value: FanMode.forced.rawValue)
+                SMCHelper.shared.setFanMode(fan.id, mode: FanMode.forced.rawValue)
+                FanCurveController.shared.resetCache(for: fan.id)
+            case "turbo":
+                curve.enabled = false
+                curve.save(fanId: fan.id)
+                Store.shared.set(key: "fan_\(fan.id)_mode", value: FanMode.forced.rawValue)
+                Store.shared.set(key: "fan_\(fan.id)_speed", value: Int(fan.maxSpeed.rounded()))
+                SMCHelper.shared.setFanMode(fan.id, mode: FanMode.forced.rawValue)
+                SMCHelper.shared.setFanSpeed(fan.id, speed: Int(fan.maxSpeed.rounded()))
+                FanCurveController.shared.resetCache(for: fan.id)
+            default:
+                continue
+            }
+        }
+
+        if action == "auto" {
+            #if arch(arm64)
+            let allAuto = allFans.allSatisfy { fan in
+                let modeRaw = Store.shared.int(key: "fan_\(fan.id)_mode", defaultValue: FanMode.automatic.rawValue)
+                return (FanMode(rawValue: modeRaw) ?? .automatic).isAutomatic && !FanCurveConfig.load(fanId: fan.id).enabled
+            }
+            if allAuto {
+                SMCHelper.shared.resetFanControl()
+            }
+            #endif
+        } else if action == "curve" {
+            FanCurveController.shared.evaluate(sensors: allSensors)
+        }
+
+        NotificationCenter.default.post(
+            name: .remoteFanStateDidChange,
+            object: nil,
+            userInfo: ["action": action, "fanId": requestedFanId]
+        )
+
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.45) { [weak self] in
+            self?.sensorsReader?.read()
+        }
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.9) {
+            RelayBridge.shared.pushNow()
         }
     }
 }

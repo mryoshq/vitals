@@ -1,7 +1,7 @@
 import Cocoa
 import Kit
 
-class ApplicationSettings: NSStackView {
+class ApplicationSettings: NSStackView, NSTextFieldDelegate {
     private var temperatureUnitsValue: String {
         get { Store.shared.string(key: "temperature_units", defaultValue: "system") }
         set { Store.shared.set(key: "temperature_units", value: newValue) }
@@ -44,6 +44,13 @@ class ApplicationSettings: NSStackView {
 
     private var startAtLoginBtn: NSSwitch?
     private var combinedModulesView: PreferencesSection?
+    private var relaySection: PreferencesSection?
+    private var relayEnabledSwitch: NSSwitch?
+    private var relayHostField: NSTextField?
+    private var relayURLField: NSTextField?
+    private var relayTokenField: NSSecureTextField?
+    private var relayRemoteSwitch: NSSwitch?
+    private var relayTestButton: NSButton?
     private var fanHelperView: PreferencesSection?
     private let moduleSelector: ModuleSelectorView = ModuleSelectorView()
 
@@ -135,6 +142,54 @@ class ApplicationSettings: NSStackView {
         scrollView.stackView.addArrangedSubview(self.combinedModulesView!)
         self.updateCombinedModulesSettings()
 
+        let relayEnabledSwitch = self.switchView(
+            action: #selector(self.toggleRelayEnabled(_:)),
+            state: RelayBridge.shared.enabled
+        )
+        let relayHostField = self.makeRelayTextField(
+            value: RelayBridge.shared.hostName,
+            placeholder: "MacBook Pro (optional)",
+            action: #selector(self.commitRelayFields)
+        )
+        let relayURLField = self.makeRelayTextField(
+            value: RelayBridge.shared.relayURL,
+            placeholder: "https://your-server.ts.net",
+            action: #selector(self.commitRelayFields)
+        )
+        let relayTokenField = self.makeRelaySecureField(
+            value: RelayBridge.shared.ingestToken,
+            placeholder: "VITALS_INGEST_TOKEN",
+            action: #selector(self.commitRelayFields)
+        )
+        let relayRemoteSwitch = self.switchView(
+            action: #selector(self.toggleRelayRemoteControl(_:)),
+            state: RelayBridge.shared.remoteControlEnabled
+        )
+        relayRemoteSwitch.toolTip = "Off by default. Requires Vitals fan helper on this Mac and VITALS_CONTROL_TOKEN on the relay server."
+        let relayTestButton = self.buttonView(#selector(self.testRelayPush(_:)), text: "Test Push")
+
+        self.relayEnabledSwitch = relayEnabledSwitch
+        self.relayHostField = relayHostField
+        self.relayURLField = relayURLField
+        self.relayTokenField = relayTokenField
+        self.relayRemoteSwitch = relayRemoteSwitch
+        self.relayTestButton = relayTestButton
+
+        let relaySection = PreferencesSection(
+            title: "Tailscale Relay",
+            subtitle: RelayBridge.shared.statusMessage,
+            [
+                PreferencesRow("Enable live relay", "Pushes stats every 3s on AC (10s on battery)", component: relayEnabledSwitch),
+                PreferencesRow("Display name", component: relayHostField),
+                PreferencesRow("Relay URL", component: relayURLField),
+                PreferencesRow("Ingest token", component: relayTokenField),
+                PreferencesRow("Allow remote fan control", "Auto / Curve / Turbo presets (off by default)", component: relayRemoteSwitch),
+                PreferencesRow("Connection check", component: relayTestButton)
+            ]
+        )
+        self.relaySection = relaySection
+        scrollView.stackView.addArrangedSubview(relaySection)
+
         scrollView.stackView.addArrangedSubview(PreferencesSection(title: localizedString("Settings"), [
             PreferencesRow(
                 localizedString("Export settings"),
@@ -190,6 +245,7 @@ class ApplicationSettings: NSStackView {
         #endif
 
         NotificationCenter.default.addObserver(self, selector: #selector(self.toggleUninstallHelperButton), name: .fanHelperState, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(self.handleRelayStatusChanged(_:)), name: .relayStatusChanged, object: nil)
     }
 
     required init?(coder: NSCoder) {
@@ -198,11 +254,18 @@ class ApplicationSettings: NSStackView {
 
     deinit {
         NotificationCenter.default.removeObserver(self, name: .fanHelperState, object: nil)
+        NotificationCenter.default.removeObserver(self, name: .relayStatusChanged, object: nil)
     }
 
     internal func viewWillAppear() {
         self.startAtLoginBtn?.state = LaunchAtLogin.isEnabled ? .on : .off
         self.fanHelperView?.isHidden = !SMCHelper.shared.isInstalled
+        self.relayEnabledSwitch?.state = RelayBridge.shared.enabled ? .on : .off
+        self.relayHostField?.stringValue = RelayBridge.shared.hostName
+        self.relayURLField?.stringValue = RelayBridge.shared.relayURL
+        self.relayTokenField?.stringValue = RelayBridge.shared.ingestToken
+        self.relayRemoteSwitch?.state = RelayBridge.shared.remoteControlEnabled ? .on : .off
+        self.relaySection?.setSubtitle(RelayBridge.shared.statusMessage)
     }
 
     private func informationView() -> NSView {
@@ -335,6 +398,85 @@ class ApplicationSettings: NSStackView {
 
     @objc private func toggleKeepNotifications(_ sender: NSSwitch) {
         self.keepNotifications = sender.state == NSControl.StateValue.on
+    }
+
+    private func makeRelayTextField(value: String, placeholder: String, action: Selector) -> NSTextField {
+        let field = NSTextField(string: value)
+        field.placeholderString = placeholder
+        field.font = NSFont.systemFont(ofSize: 12)
+        field.usesSingleLineMode = true
+        field.lineBreakMode = .byTruncatingHead
+        field.target = self
+        field.action = action
+        field.delegate = self
+        field.translatesAutoresizingMaskIntoConstraints = false
+        field.widthAnchor.constraint(equalToConstant: 230).isActive = true
+        return field
+    }
+
+    private func makeRelaySecureField(value: String, placeholder: String, action: Selector) -> NSSecureTextField {
+        let field = NSSecureTextField(string: value)
+        field.placeholderString = placeholder
+        field.font = NSFont.systemFont(ofSize: 12)
+        field.usesSingleLineMode = true
+        field.target = self
+        field.action = action
+        field.delegate = self
+        field.translatesAutoresizingMaskIntoConstraints = false
+        field.widthAnchor.constraint(equalToConstant: 230).isActive = true
+        return field
+    }
+
+    @objc private func commitRelayFields() {
+        if let host = self.relayHostField?.stringValue {
+            RelayBridge.shared.hostName = host
+        }
+        if let url = self.relayURLField?.stringValue {
+            RelayBridge.shared.relayURL = url
+        }
+        if let token = self.relayTokenField?.stringValue {
+            RelayBridge.shared.ingestToken = token
+        }
+    }
+
+    func controlTextDidEndEditing(_ obj: Notification) {
+        self.commitRelayFields()
+    }
+
+    @objc private func toggleRelayEnabled(_ sender: NSSwitch) {
+        self.commitRelayFields()
+        RelayBridge.shared.enabled = sender.state == .on
+        self.relaySection?.setSubtitle(RelayBridge.shared.statusMessage)
+    }
+
+    @objc private func toggleRelayRemoteControl(_ sender: NSSwitch) {
+        self.commitRelayFields()
+        RelayBridge.shared.remoteControlEnabled = sender.state == .on
+    }
+
+    @objc private func testRelayPush(_ sender: NSButton) {
+        self.commitRelayFields()
+        sender.isEnabled = false
+        sender.title = "Pushing…"
+        self.relaySection?.setSubtitle("Connecting…")
+        RelayBridge.shared.pushNow { [weak self] result in
+            DispatchQueue.main.async {
+                sender.isEnabled = true
+                sender.title = "Test Push"
+                switch result {
+                case .success(let message):
+                    self?.relaySection?.setSubtitle(message)
+                case .failure(let error):
+                    self?.relaySection?.setSubtitle(error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    @objc private func handleRelayStatusChanged(_ notification: Notification) {
+        if let status = notification.userInfo?["status"] as? String {
+            self.relaySection?.setSubtitle(status)
+        }
     }
 
     @objc private func importSettings() {
