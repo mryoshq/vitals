@@ -11,6 +11,7 @@
 
 import Cocoa
 import Kit
+import CVitalsBridge
 import IOKit.storage
 import CoreServices
 
@@ -433,7 +434,7 @@ struct io {
 }
 
 public class ProcessReader: Reader<[Disk_process]> {
-    private let queue = DispatchQueue(label: "eu.exelban.Disk.processReader")
+    private let queue = DispatchQueue(label: "com.mryoshq.vitals.Disk.processReader")
     
     private var _list: [Int32: io] = [:]
     private var list: [Int32: io] {

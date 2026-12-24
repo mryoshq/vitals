@@ -11,6 +11,7 @@
 
 import Cocoa
 import Kit
+import CVitalsBridge
 
 public struct device {
     public let vendor: String?

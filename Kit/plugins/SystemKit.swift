@@ -124,12 +124,27 @@ public enum coreType: Int, Codable {
     case `super` = 3
 }
 
+private func safeDeviceImage(_ name: String) -> NSImage {
+    if let img = NSImage(named: NSImage.Name(name)) {
+        return img
+    }
+    if let url = Bundle.main.url(forResource: name, withExtension: "png", subdirectory: "Devices"),
+       let img = NSImage(contentsOf: url) {
+        return img
+    }
+    if let url = Bundle.main.url(forResource: name, withExtension: "png"),
+       let img = NSImage(contentsOf: url) {
+        return img
+    }
+    return NSImage(systemSymbolName: "laptopcomputer", accessibilityDescription: nil) ?? NSImage()
+}
+
 public struct model_s {
     public var id: String = ""
     public let name: String
     public let year: Int
     public let type: deviceType
-    public var icon: NSImage = NSImage(named: NSImage.Name("imacPro"))!
+    public var icon: NSImage = safeDeviceImage("imacPro")
 }
 
 public struct os_s {
@@ -734,41 +749,41 @@ public class SystemKit {
         switch type {
         case .macMini:
             if year >= 2024 {
-                return NSImage(named: NSImage.Name("macMini2024"))!
+                return safeDeviceImage("macMini2024")
             }
             if year >= 2020 && year <= 2023 {
-                return NSImage(named: NSImage.Name("macMini2020"))!
+                return safeDeviceImage("macMini2020")
             }
-            return NSImage(named: NSImage.Name("macMini"))!
+            return safeDeviceImage("macMini")
         case .macStudio:
-            return NSImage(named: NSImage.Name("macStudio"))!
+            return safeDeviceImage("macStudio")
         case .iMacPro:
-            return NSImage(named: NSImage.Name("imacPro"))!
+            return safeDeviceImage("imacPro")
         case .macPro:
             switch year {
             case 2019:
-                return NSImage(named: NSImage.Name("macPro2019"))!
+                return safeDeviceImage("macPro2019")
             default:
-                return NSImage(named: NSImage.Name("macPro"))!
+                return safeDeviceImage("macPro")
             }
         case .iMac:
-            return NSImage(named: NSImage.Name("imac"))!
+            return safeDeviceImage("imac")
         case .macbook:
-            return NSImage(named: NSImage.Name("macbookAir"))!
+            return safeDeviceImage("macbookAir")
         case .macbookNeo:
-            return NSImage(named: NSImage.Name("macbookNeo"))!
+            return safeDeviceImage("macbookNeo")
         case .macbookAir:
             if year >= 2022 {
-                return NSImage(named: NSImage.Name("macbookAir"))!
+                return safeDeviceImage("macbookAir")
             }
-            return NSImage(named: NSImage.Name("macbookAir4thGen"))!
+            return safeDeviceImage("macbookAir4thGen")
         case .macbookPro:
             if year >= 2021 {
-                return NSImage(named: NSImage.Name("macbookPro5thGen"))!
+                return safeDeviceImage("macbookPro5thGen")
             }
-            return NSImage(named: NSImage.Name("macbookPro"))!
+            return safeDeviceImage("macbookPro")
         default:
-            return NSImage(named: NSImage.Name("imacPro"))!
+            return safeDeviceImage("imacPro")
         }
     }
     

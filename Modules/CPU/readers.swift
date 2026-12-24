@@ -11,6 +11,7 @@
 
 import Cocoa
 import Kit
+import CVitalsBridge
 
 internal class LoadReader: Reader<CPU_Load> {
     private var cpuInfo: processor_info_array_t!

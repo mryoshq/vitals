@@ -51,7 +51,7 @@ open class Reader<T: Codable>: NSObject, ReaderInternal_p {
     public var log: NextLog {
         NextLog.shared.copy(category: "\(String(describing: self))")
     }
-    private let valueQueue = DispatchQueue(label: "eu.exelban.readerActiveQueue")
+    private let valueQueue = DispatchQueue(label: "com.mryoshq.vitals.readerValueQueue")
     private var _value: T?
     public var value: T? {
         get { self.valueQueue.sync { self._value } }
@@ -78,7 +78,7 @@ open class Reader<T: Codable>: NSObject, ReaderInternal_p {
     private var locked: Bool = true
     private var initlizalized: Bool = false
     
-    private let activeQueue = DispatchQueue(label: "eu.exelban.readerActiveQueue")
+    private let activeQueue = DispatchQueue(label: "com.mryoshq.vitals.readerActiveQueue")
     private var _active: Bool = false
     public var active: Bool {
         get { self.activeQueue.sync { self._active } }
@@ -86,11 +86,11 @@ open class Reader<T: Codable>: NSObject, ReaderInternal_p {
     }
     
     private var lastDBWrite: Date? = nil
-    private let historyQueue = DispatchQueue(label: "eu.exelban.readerHistoryQueue")
+    private let historyQueue = DispatchQueue(label: "com.mryoshq.vitals.readerHistoryQueue")
     private var lastHistoryRead: (uptime: TimeInterval, date: Date)? = nil
     
     private var alignGeneration: UInt = 0
-    private let alignQueue = DispatchQueue(label: "eu.exelban.readerAlignQueue")
+    private let alignQueue = DispatchQueue(label: "com.mryoshq.vitals.readerAlignQueue")
     
     public init(_ module: ModuleType, popup: Bool = false, preview: Bool = false, history: Bool = false, callback: @escaping (T?) -> Void = {_ in }) {
         self.popup = popup
@@ -126,7 +126,6 @@ open class Reader<T: Codable>: NSObject, ReaderInternal_p {
         if let value {
             self.recordHistory(value)
             self.callbackHandler(value)
-            SystemStats.shared.send(key: moduleKey, value: value)
             if let ts = self.lastDBWrite, let interval = self.interval, Date().timeIntervalSince(ts) > interval * 10 {
                 DB.shared.insert(key: moduleKey, value: value)
                 self.lastDBWrite = Date()

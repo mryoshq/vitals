@@ -101,7 +101,6 @@ open class Module {
         get { Store.shared.int(key: "\(self.name)_position", defaultValue: 0) }
         set { Store.shared.set(key: "\(self.name)_position", value: newValue) }
     }
-    public var userDefaults: UserDefaults? = UserDefaults(suiteName: "\(Bundle.main.object(forInfoDictionaryKey: "TeamId") as! String).eu.exelban.Stats.widgets")
     
     public var popupKeyboardShortcut: [UInt16] { self.popupView?.keyboardShortcut ?? [] }
     
@@ -127,6 +126,8 @@ open class Module {
     
     public init(
         moduleType: ModuleType,
+        configBundleName: String? = nil,
+        configBundle: @autoclosure () -> Bundle? = nil,
         popup: Popup_p? = nil,
         settings: Settings_v? = nil,
         portal: Portal_p? = nil,
@@ -135,7 +136,20 @@ open class Module {
     ) {
         self.moduleType = moduleType
         self.portal = portal
-        self.config = module_c(in: Bundle(for: type(of: self)).path(forResource: "config", ofType: "plist")!)
+        let bundleName = configBundleName ?? "Vitals_\(moduleType.stringValue)"
+        let configPath: String
+        if let resourceURL = Bundle.main.resourceURL,
+           let bundled = Bundle(url: resourceURL.appendingPathComponent("\(bundleName).bundle")),
+           let path = bundled.path(forResource: "config", ofType: "plist") {
+            configPath = path
+        } else if let path = Bundle.main.path(forResource: "config", ofType: "plist", inDirectory: "\(bundleName).bundle") {
+            configPath = path
+        } else if let path = configBundle()?.path(forResource: "config", ofType: "plist") {
+            configPath = path
+        } else {
+            fatalError("Missing config.plist for module \(moduleType.stringValue)")
+        }
+        self.config = module_c(in: configPath)
         
         self.log = NextLog.shared.copy(category: self.config.name)
         self.settingsView = settings
@@ -145,7 +159,6 @@ open class Module {
         self.menuBar = MenuBar(moduleName: self.config.name)
         self.available = self.isAvailable()
         self.enabled = Store.shared.bool(key: "\(self.config.name)_state", defaultValue: self.config.defaultState)
-        self.userDefaults?.set(self.enabled, forKey: "\(self.config.name)_state")
         
         if !self.available {
             debug("Module is not available", log: self.log)
@@ -230,7 +243,6 @@ open class Module {
         
         self.enabled = true
         Store.shared.set(key: "\(self.config.name)_state", value: true)
-        self.userDefaults?.set(true, forKey: "\(self.config.name)_state")
         self.startReaders()
         self.menuBar.enable()
         self.window?.setState(self.enabled)
@@ -245,7 +257,6 @@ open class Module {
         self.summaryCallback(nil)
         if !self.pauseState { // omit saving the disable state when toggle by pause, need for resume state restoration
             Store.shared.set(key: "\(self.config.name)_state", value: false)
-            self.userDefaults?.set(false, forKey: "\(self.config.name)_state")
         }
         self.readers.forEach {
             $0.lock()

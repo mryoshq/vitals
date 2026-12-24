@@ -5,7 +5,7 @@
 	<key>Name</key>
 	<string>GPU</string>
 	<key>State</key>
-	<false/>
+	<true/>
 	<key>Symbol</key>
 	<string>tv</string>
 	<key>Widgets</key>

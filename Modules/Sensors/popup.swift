@@ -97,13 +97,21 @@ internal class Popup: PopupWrapper {
             self.chartHistory = self.chartHistory.filter { keys.contains($0.key) }
             if self.settingsLoaded { self.loadSettings() }
         }
+        let tempSensorChoices: [(key: String, name: String)] = {
+            let temps = values.filter { $0.type == .temperature && $0.group != .unknown }
+            let priority = ["Average CPU", "Hottest CPU", "Average GPU", "Hottest GPU"]
+            let prioritized = priority.compactMap { key in temps.first(where: { $0.key == key }).map { ($0.key, $0.name) } }
+            let rest = temps.filter { !priority.contains($0.key) }.map { ($0.key, $0.name) }
+            return prioritized + rest
+        }()
         let keys = Set(fans.filter({ !$0.isComputed }).map { $0.key })
         self.fanViews = self.fanViews.filter { keys.contains($0.key) }
         fans.compactMap { $0 as? Fan }.filter { !$0.isComputed }.forEach { fan in
             if let view = self.fanViews[fan.key] {
                 if !reload { view.fan = fan }
+                view.updateTemperatureSensors(tempSensorChoices)
             } else {
-                self.fanViews[fan.key] = FanView(fan, width: Constants.Popup.width) {}
+                self.fanViews[fan.key] = FanView(fan, width: Constants.Popup.width, temperatureSensors: tempSensorChoices) {}
             }
         }
         guard self.contentLoaded else { return }
@@ -543,7 +551,17 @@ internal class FanView: NSStackView {
     
     private var helperView: NSView? = nil
     private var controlView: NSView? = nil
+    private var curveView: NSView? = nil
     private var buttonsView: NSView? = nil
+
+    private var curveConfig: FanCurveConfig
+    private var temperatureSensors: [(key: String, name: String)]
+    private var curveSensorPopup: NSPopUpButton? = nil
+    private var curveStartLabel: NSTextField? = nil
+    private var curveMaxLabel: NSTextField? = nil
+    private var curveTargetLabel: NSTextField? = nil
+    private var curveStartStepper: NSStepper? = nil
+    private var curveMaxStepper: NSStepper? = nil
     
     private var speedView: FanSpeedView? = nil
     private var sliderValueField: NSTextField? = nil
@@ -581,10 +599,12 @@ internal class FanView: NSStackView {
     private var willSleepMode: FanMode? = nil // fan mode before sleep
     private var willSleepSpeed: Int? = nil // fan speed before sleep
     
-    public init(_ fan: Fan, width: CGFloat, callback: @escaping (() -> Void)) {
+    public init(_ fan: Fan, width: CGFloat, temperatureSensors: [(key: String, name: String)] = [], callback: @escaping (() -> Void)) {
         self.fan = fan
         self.sizeCallback = callback
         self.controlState = Store.shared.bool(key: "Sensors_fanControl", defaultValue: true)
+        self.curveConfig = FanCurveConfig.load(fanId: fan.id)
+        self.temperatureSensors = temperatureSensors
         
         super.init(frame: NSRect(x: 0, y: 0, width: width, height: 0))
         
@@ -616,10 +636,17 @@ internal class FanView: NSStackView {
         }
     }
     
+    public func updateTemperatureSensors(_ sensors: [(key: String, name: String)]) {
+        self.temperatureSensors = sensors
+        self.populateCurveSensorPopup()
+    }
+
     public func loadContent() {
         guard self.speedView == nil else { return }
+        self.curveConfig = FanCurveConfig.load(fanId: self.fan.id)
         self.helperView = self.noHelper()
         self.controlView = self.control()
+        self.curveView = self.curveControl()
         self.buttonsView = self.mode()
         let speedView = FanSpeedView(self.fan, width: self.frame.width, format: self.fanValue)
         self.speedView = speedView
@@ -632,7 +659,14 @@ internal class FanView: NSStackView {
         self.subviews.forEach { $0.removeFromSuperview() }
         self.helperView = nil
         self.controlView = nil
+        self.curveView = nil
         self.buttonsView = nil
+        self.curveSensorPopup = nil
+        self.curveStartLabel = nil
+        self.curveMaxLabel = nil
+        self.curveTargetLabel = nil
+        self.curveStartStepper = nil
+        self.curveMaxStepper = nil
         self.speedView = nil
         self.sliderValueField = nil
         self.slider = nil
@@ -699,38 +733,52 @@ internal class FanView: NSStackView {
             y: 4,
             width: view.frame.width,
             height: view.frame.height - 8
-        ), mode: self.fan.mode)
+        ), mode: self.fan.mode, curveEnabled: self.curveConfig.enabled)
         buttons.callback = { [weak self] (mode: FanMode) in
-            if let fan = self?.fan, mode == .automatic || fan.mode != mode {
-                self?.fan.mode = mode
-                self?.fan.customMode = mode
-                SMCHelper.shared.setFanMode(fan.id, mode: mode.rawValue)
+            guard let self else { return }
+            self.setCurveEnabled(false)
+            if mode == .automatic || self.fan.mode != mode {
+                self.fan.mode = mode
+                self.fan.customMode = mode
+                SMCHelper.shared.setFanMode(self.fan.id, mode: mode.rawValue)
             }
-            self?.toggleControlView(mode == .forced)
+            self.toggleCurveView(false)
+            self.toggleControlView(mode == .forced)
+        }
+        buttons.curveCallback = { [weak self] in
+            guard let self else { return }
+            self.setCurveEnabled(true)
+            self.fan.mode = .forced
+            self.fan.customMode = .forced
+            SMCHelper.shared.setFanMode(self.fan.id, mode: FanMode.forced.rawValue)
+            self.toggleControlView(false)
+            self.toggleCurveView(true)
         }
         buttons.off = { [weak self] in
-            if let fan = self?.fan {
-                if self?.fan.mode != .forced {
-                    self?.fan.mode = .forced
-                    SMCHelper.shared.setFanMode(fan.id, mode: FanMode.forced.rawValue)
-                }
-                self?.fan.customMode = .forced
-                SMCHelper.shared.setFanSpeed(fan.id, speed: 0)
-                self?.fan.customSpeed = 0
+            guard let self else { return }
+            self.setCurveEnabled(false)
+            if self.fan.mode != .forced {
+                self.fan.mode = .forced
+                SMCHelper.shared.setFanMode(self.fan.id, mode: FanMode.forced.rawValue)
             }
-            self?.toggleControlView(false)
+            self.fan.customMode = .forced
+            SMCHelper.shared.setFanSpeed(self.fan.id, speed: 0)
+            self.fan.customSpeed = 0
+            self.toggleCurveView(false)
+            self.toggleControlView(false)
         }
         buttons.turbo = { [weak self] in
-            if let fan = self?.fan {
-                if self?.fan.mode != .forced {
-                    self?.fan.mode = .forced
-                    SMCHelper.shared.setFanMode(fan.id, mode: FanMode.forced.rawValue)
-                }
-                self?.fan.customMode = .forced
-                SMCHelper.shared.setFanSpeed(fan.id, speed: Int(fan.maxSpeed))
-                self?.fan.customSpeed = Int(fan.maxSpeed)
+            guard let self else { return }
+            self.setCurveEnabled(false)
+            if self.fan.mode != .forced {
+                self.fan.mode = .forced
+                SMCHelper.shared.setFanMode(self.fan.id, mode: FanMode.forced.rawValue)
             }
-            self?.toggleControlView(false)
+            self.fan.customMode = .forced
+            SMCHelper.shared.setFanSpeed(self.fan.id, speed: Int(self.fan.maxSpeed))
+            self.fan.customSpeed = Int(self.fan.maxSpeed)
+            self.toggleCurveView(false)
+            self.toggleControlView(false)
         }
         
         view.addSubview(buttons)
@@ -817,6 +865,185 @@ internal class FanView: NSStackView {
         self.maxBtn = maxBtn
         
         return view
+    }
+
+    private func curveControl() -> NSView {
+        let view = NSStackView(frame: NSRect(x: 0, y: 0, width: self.frame.width, height: 54))
+        view.heightAnchor.constraint(equalToConstant: 54).isActive = true
+        view.widthAnchor.constraint(equalToConstant: self.frame.width).isActive = true
+        view.identifier = NSUserInterfaceItemIdentifier(rawValue: "curve")
+        view.orientation = .vertical
+        view.distribution = .fill
+        view.spacing = 4
+        view.edgeInsets = NSEdgeInsets(top: 2, left: Constants.Popup.margins/2, bottom: 4, right: Constants.Popup.margins/2)
+
+        let topRow = NSStackView()
+        topRow.orientation = .horizontal
+        topRow.alignment = .centerY
+        topRow.spacing = 6
+
+        let sensorPopup = NSPopUpButton()
+        sensorPopup.controlSize = .small
+        sensorPopup.font = NSFont.systemFont(ofSize: 11)
+        sensorPopup.target = self
+        sensorPopup.action = #selector(self.curveSensorChanged)
+        self.curveSensorPopup = sensorPopup
+        self.populateCurveSensorPopup()
+
+        let targetField = TextView()
+        targetField.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        targetField.textColor = .systemBlue
+        targetField.alignment = .trailing
+        targetField.stringValue = FanCurveController.shared.lastTarget(for: self.fan.id).map { "\($0) RPM" } ?? "Auto"
+        targetField.setContentHuggingPriority(.required, for: .horizontal)
+        self.curveTargetLabel = targetField
+
+        topRow.addArrangedSubview(sensorPopup)
+        topRow.addArrangedSubview(targetField)
+
+        let bottomRow = NSStackView()
+        bottomRow.orientation = .horizontal
+        bottomRow.alignment = .centerY
+        bottomRow.spacing = 6
+
+        let startLabel = TextView()
+        startLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        startLabel.textColor = .secondaryLabelColor
+        startLabel.stringValue = "Start \(Int(self.curveConfig.startTemp))°C"
+        self.curveStartLabel = startLabel
+
+        let startStepper = NSStepper()
+        startStepper.controlSize = .mini
+        startStepper.minValue = 30
+        startStepper.maxValue = 85
+        startStepper.increment = 5
+        startStepper.doubleValue = self.curveConfig.startTemp
+        startStepper.valueWraps = false
+        startStepper.target = self
+        startStepper.action = #selector(self.curveStartChanged)
+        self.curveStartStepper = startStepper
+
+        let maxLabel = TextView()
+        maxLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        maxLabel.textColor = .secondaryLabelColor
+        maxLabel.stringValue = "Max \(Int(self.curveConfig.maxTemp))°C"
+        self.curveMaxLabel = maxLabel
+
+        let maxStepper = NSStepper()
+        maxStepper.controlSize = .mini
+        maxStepper.minValue = 50
+        maxStepper.maxValue = 105
+        maxStepper.increment = 5
+        maxStepper.doubleValue = self.curveConfig.maxTemp
+        maxStepper.valueWraps = false
+        maxStepper.target = self
+        maxStepper.action = #selector(self.curveMaxChanged)
+        self.curveMaxStepper = maxStepper
+
+        bottomRow.addArrangedSubview(startLabel)
+        bottomRow.addArrangedSubview(startStepper)
+        bottomRow.addArrangedSubview(NSView())
+        bottomRow.addArrangedSubview(maxLabel)
+        bottomRow.addArrangedSubview(maxStepper)
+
+        view.addArrangedSubview(topRow)
+        view.addArrangedSubview(bottomRow)
+        topRow.widthAnchor.constraint(equalTo: view.widthAnchor, constant: -Constants.Popup.margins).isActive = true
+        bottomRow.widthAnchor.constraint(equalTo: view.widthAnchor, constant: -Constants.Popup.margins).isActive = true
+
+        return view
+    }
+
+    private func populateCurveSensorPopup() {
+        guard let popup = self.curveSensorPopup else { return }
+        popup.removeAllItems()
+        let choices = self.temperatureSensors.isEmpty
+            ? [("Average CPU", "Average CPU"), ("Average GPU", "Average GPU")]
+            : self.temperatureSensors
+        for (key, name) in choices {
+            let item = NSMenuItem(title: name, action: nil, keyEquivalent: "")
+            item.representedObject = key
+            popup.menu?.addItem(item)
+        }
+        if let idx = choices.firstIndex(where: { $0.0 == self.curveConfig.sensorKey }) {
+            popup.selectItem(at: idx)
+        } else if !choices.isEmpty {
+            popup.selectItem(at: 0)
+        }
+    }
+
+    private func setCurveEnabled(_ enabled: Bool) {
+        self.curveConfig.enabled = enabled
+        self.curveConfig.save(fanId: self.fan.id)
+        FanCurveController.shared.resetCache(for: self.fan.id)
+    }
+
+    private func toggleCurveView(_ state: Bool) {
+        guard let view = self.curveView else { return }
+        if state {
+            if view.superview == nil {
+                self.addArrangedSubview(view)
+            }
+        } else {
+            view.removeFromSuperview()
+        }
+        let h = self.arrangedSubviews.map({ $0.bounds.height }).reduce(0, +)
+        self.setFrameSize(NSSize(width: self.frame.width, height: h + self.horizontalMargin))
+        self.sizeCallback()
+    }
+
+    @objc private func curveSensorChanged(_ sender: NSPopUpButton) {
+        guard let key = sender.selectedItem?.representedObject as? String else { return }
+        self.curveConfig.sensorKey = key
+        self.curveConfig.save(fanId: self.fan.id)
+        FanCurveController.shared.resetCache(for: self.fan.id)
+        if self.syncState {
+            NotificationCenter.default.post(name: .syncFansControl, object: nil, userInfo: [
+                "curveSensor": key,
+                "curveStart": self.curveConfig.startTemp,
+                "curveMax": self.curveConfig.maxTemp
+            ])
+        }
+    }
+
+    @objc private func curveStartChanged(_ sender: NSStepper) {
+        let start = sender.doubleValue
+        self.curveConfig.startTemp = start
+        if self.curveConfig.maxTemp < start + 10 {
+            self.curveConfig.maxTemp = min(105, start + 10)
+            self.curveMaxStepper?.doubleValue = self.curveConfig.maxTemp
+            self.curveMaxLabel?.stringValue = "Max \(Int(self.curveConfig.maxTemp))°C"
+        }
+        self.curveStartLabel?.stringValue = "Start \(Int(start))°C"
+        self.curveConfig.save(fanId: self.fan.id)
+        FanCurveController.shared.resetCache(for: self.fan.id)
+        if self.syncState {
+            NotificationCenter.default.post(name: .syncFansControl, object: nil, userInfo: [
+                "curveSensor": self.curveConfig.sensorKey,
+                "curveStart": self.curveConfig.startTemp,
+                "curveMax": self.curveConfig.maxTemp
+            ])
+        }
+    }
+
+    @objc private func curveMaxChanged(_ sender: NSStepper) {
+        let maxT = sender.doubleValue
+        self.curveConfig.maxTemp = maxT
+        if self.curveConfig.startTemp > maxT - 10 {
+            self.curveConfig.startTemp = max(30, maxT - 10)
+            self.curveStartStepper?.doubleValue = self.curveConfig.startTemp
+            self.curveStartLabel?.stringValue = "Start \(Int(self.curveConfig.startTemp))°C"
+        }
+        self.curveMaxLabel?.stringValue = "Max \(Int(maxT))°C"
+        self.curveConfig.save(fanId: self.fan.id)
+        FanCurveController.shared.resetCache(for: self.fan.id)
+        if self.syncState {
+            NotificationCenter.default.post(name: .syncFansControl, object: nil, userInfo: [
+                "curveSensor": self.curveConfig.sensorKey,
+                "curveStart": self.curveConfig.startTemp,
+                "curveMax": self.curveConfig.maxTemp
+            ])
+        }
     }
     
     private func toggleControlView(_ state: Bool) {
@@ -911,6 +1138,16 @@ internal class FanView: NSStackView {
     
     @objc private func wakeListener() {
         self.resetModeAfterSleep = true
+        FanCurveController.shared.setSleeping(false)
+        
+        if self.curveConfig.enabled {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+                guard let self, self.curveConfig.enabled else { return }
+                SMCHelper.shared.setFanMode(self.fan.id, mode: FanMode.forced.rawValue)
+                FanCurveController.shared.resetCache(for: self.fan.id)
+            }
+            return
+        }
         
         if self.speedState {
             if let mode = self.willSleepMode, let speed = self.willSleepSpeed {
@@ -941,6 +1178,11 @@ internal class FanView: NSStackView {
     }
     
     @objc private func sleepListener() {
+        FanCurveController.shared.setSleeping(true)
+        if self.curveConfig.enabled, SMCHelper.shared.isActive() {
+            SMCHelper.shared.setFanMode(self.fan.id, mode: FanMode.automatic.rawValue)
+            return
+        }
         guard SMCHelper.shared.isActive(), let mode = self.fan.customMode, !mode.isAutomatic else { return }
         
         self.willSleepMode = mode
@@ -951,6 +1193,23 @@ internal class FanView: NSStackView {
     
     @objc private func syncFanSpeed(_ notification: Notification) {
         guard self.syncState else { return }
+        if let sensorKey = notification.userInfo?["curveSensor"] as? String,
+           let start = notification.userInfo?["curveStart"] as? Double,
+           let maxT = notification.userInfo?["curveMax"] as? Double {
+            if self.curveConfig.sensorKey != sensorKey || self.curveConfig.startTemp != start || self.curveConfig.maxTemp != maxT {
+                self.curveConfig.sensorKey = sensorKey
+                self.curveConfig.startTemp = start
+                self.curveConfig.maxTemp = maxT
+                self.curveConfig.save(fanId: self.fan.id)
+                self.curveStartStepper?.doubleValue = start
+                self.curveMaxStepper?.doubleValue = maxT
+                self.curveStartLabel?.stringValue = "Start \(Int(start))°C"
+                self.curveMaxLabel?.stringValue = "Max \(Int(maxT))°C"
+                self.populateCurveSensorPopup()
+                FanCurveController.shared.resetCache(for: self.fan.id)
+            }
+            return
+        }
         var speed = notification.userInfo?["speed"] as? Int
         if let percentage = notification.userInfo?["percentage"] as? Int {
             speed = ((Int(self.fan.maxSpeed - self.fan.minSpeed)*percentage)/100) + Int(self.fan.minSpeed)
@@ -972,6 +1231,9 @@ internal class FanView: NSStackView {
                 self.fan.value = value.value
                 
                 self.speedView?.update(value, format: self.fanValue)
+                if self.curveConfig.enabled, let target = FanCurveController.shared.lastTarget(for: self.fan.id) {
+                    self.curveTargetLabel?.stringValue = "\(target) RPM"
+                }
                 
                 if self.resetModeAfterSleep && !value.mode.isAutomatic {
                     if self.sliderValueField?.stringValue.isEmpty != true && self.slider?.doubleValue != value.value {
@@ -1017,25 +1279,17 @@ internal class FanView: NSStackView {
         
         let alert = NSAlert()
         alert.messageText = localizedString("Fan helper needs your approval")
-        alert.informativeText = localizedString("To control the fans, enable Stats in System Settings ▸ Login Items.")
-        alert.addButton(withTitle: localizedString("Open Login Items"))
-        alert.addButton(withTitle: localizedString("Cancel"))
-        
-        if alert.runModal() == .alertFirstButtonReturn {
-            self.openLoginItems()
-        }
+        alert.informativeText = localizedString("To control the fans, approve the Vitals fan helper administrator prompt.")
+        alert.addButton(withTitle: localizedString("OK"))
+        alert.runModal()
     }
     
     private func showInstallFailed() {
         let alert = NSAlert()
         alert.messageText = localizedString("Could not enable the fan helper")
-        alert.informativeText = localizedString("Open System Settings ▸ Login Items, make sure Stats is allowed in the background, then try again.")
-        alert.addButton(withTitle: localizedString("Open Login Items"))
-        alert.addButton(withTitle: localizedString("Cancel"))
-        
-        if alert.runModal() == .alertFirstButtonReturn {
-            self.openLoginItems()
-        }
+        alert.informativeText = localizedString("Administrator authorization is required to install the Vitals SMC fan helper. Try again and confirm the macOS password prompt.")
+        alert.addButton(withTitle: localizedString("OK"))
+        alert.runModal()
     }
     
     private func startApprovalPolling() {
@@ -1065,6 +1319,7 @@ internal class FanView: NSStackView {
         if !self.controlState {
             self.helperView?.removeFromSuperview()
             self.controlView?.removeFromSuperview()
+            self.curveView?.removeFromSuperview()
             self.buttonsView?.removeFromSuperview()
         } else {
             if helperState {
@@ -1072,12 +1327,17 @@ internal class FanView: NSStackView {
                 if self.fan.maxSpeed != self.fan.minSpeed, let v = self.buttonsView {
                     self.addArrangedSubview(v)
                 }
-                if self.fan.mode == .forced, let v = self.controlView {
+                if self.curveConfig.enabled, let v = self.curveView {
+                    self.controlView?.removeFromSuperview()
+                    self.addArrangedSubview(v)
+                } else if self.fan.mode == .forced, let v = self.controlView {
+                    self.curveView?.removeFromSuperview()
                     self.addArrangedSubview(v)
                 }
             } else {
                 self.buttonsView?.removeFromSuperview()
                 self.controlView?.removeFromSuperview()
+                self.curveView?.removeFromSuperview()
                 if let v = self.helperView {
                     self.addArrangedSubview(v)
                 }
@@ -1108,6 +1368,7 @@ internal class FanView: NSStackView {
 
 private class ModeButtons: NSStackView {
     public var callback: (FanMode) -> Void = {_ in }
+    public var curveCallback: () -> Void = {}
     public var turbo: () -> Void = {}
     public var off: () -> Void = {}
     
@@ -1118,8 +1379,8 @@ private class ModeButtons: NSStackView {
     private var offBtn: NSButton
     private var turboBtn: NSButton
     
-    public init(frame: NSRect, mode: FanMode) {
-        self.modes = .init(mode)
+    public init(frame: NSRect, mode: FanMode, curveEnabled: Bool = false) {
+        self.modes = .init(mode, curveEnabled: curveEnabled)
         
         self.offBtn = NSButton(image: iconFromSymbol(name: "nosign", scale: .medium), target: nil, action: #selector(self.offMode))
         self.turboBtn = NSButton(image: iconFromSymbol(name: "snowflake", scale: .large), target: nil, action: #selector(self.turboMode))
@@ -1150,6 +1411,14 @@ private class ModeButtons: NSStackView {
                 self.callback(.forced)
             }
             NotificationCenter.default.post(name: .syncFansControl, object: nil, userInfo: ["mode": "forced"])
+        }
+        self.modes.curveCallback = { [weak self] in
+            if let self {
+                self.offBtn.state = .off
+                self.turboBtn.state = .off
+                self.curveCallback()
+            }
+            NotificationCenter.default.post(name: .syncFansControl, object: nil, userInfo: ["mode": "curve"])
         }
         
         self.offBtn.setButtonType(.toggle)
@@ -1250,6 +1519,11 @@ private class ModeButtons: NSStackView {
             self.setMode(.automatic)
         } else if mode == "forced" {
             self.setMode(.forced)
+        } else if mode == "curve" {
+            self.modes.change(curve: true)
+            self.offBtn.state = .off
+            self.turboBtn.state = .off
+            self.curveCallback()
         } else if mode == "off" {
             let btn = NSButton()
             btn.state = .on
@@ -1281,15 +1555,16 @@ private class ModeButtons: NSStackView {
 private class ModeSwitch: NSStackView {
     public var autoCallback: (() -> Void)?
     public var manualCallback: (() -> Void)?
+    public var curveCallback: (() -> Void)?
     
     private var autoBtn: NSButton = {
-        let button: NSButton = NSButton(title: localizedString("Automatic"), target: nil, action: #selector(ModeSwitch.autoMode))
+        let button: NSButton = NSButton(title: localizedString("Auto"), target: nil, action: #selector(ModeSwitch.autoMode))
         button.setButtonType(.toggle)
         button.isBordered = false
         button.wantsLayer = true
         button.layer?.cornerRadius = Constants.Popup.radius
         button.layer?.backgroundColor = NSColor.clear.cgColor
-        button.attributedTitle = NSAttributedString(string: localizedString("Automatic"), attributes: [
+        button.attributedTitle = NSAttributedString(string: localizedString("Auto"), attributes: [
             .foregroundColor: NSColor.secondaryLabelColor,
             .font: NSFont.systemFont(ofSize: 11, weight: .semibold)
         ])
@@ -1309,12 +1584,26 @@ private class ModeSwitch: NSStackView {
         ])
         return button
     }()
+
+    private var curveBtn: NSButton = {
+        let button: NSButton = NSButton(title: localizedString("Curve"), target: nil, action: #selector(ModeSwitch.curveMode))
+        button.setButtonType(.toggle)
+        button.isBordered = false
+        button.wantsLayer = true
+        button.layer?.cornerRadius = Constants.Popup.radius
+        button.layer?.backgroundColor = NSColor.clear.cgColor
+        button.attributedTitle = NSAttributedString(string: localizedString("Curve"), attributes: [
+            .foregroundColor: NSColor.secondaryLabelColor,
+            .font: NSFont.systemFont(ofSize: 11, weight: .semibold)
+        ])
+        return button
+    }()
     
     private var selectedColor: CGColor {
         (self.isDarkMode ? NSColor(red: 95/255, green: 95/255, blue: 95/255, alpha: 1) : .textBackgroundColor).cgColor
     }
     
-    init(_ mode: FanMode) {
+    init(_ mode: FanMode, curveEnabled: Bool = false) {
         super.init(frame: .zero)
         
         self.orientation = .horizontal
@@ -1326,19 +1615,25 @@ private class ModeSwitch: NSStackView {
         self.edgeInsets = .init(top: 2, left: 2, bottom: 2, right: 2)
         
         self.autoBtn.target = self
-        self.autoBtn.state = mode.isAutomatic ? .on : .off
-        self.autoBtn.layer?.backgroundColor = mode.isAutomatic ? self.selectedColor : NSColor.clear.cgColor
+        self.autoBtn.state = (!curveEnabled && mode.isAutomatic) ? .on : .off
+        self.autoBtn.layer?.backgroundColor = self.autoBtn.state == .on ? self.selectedColor : NSColor.clear.cgColor
         
         self.manualBtn.target = self
-        self.manualBtn.state = mode == .forced ? .on : .off
-        self.manualBtn.layer?.backgroundColor = mode == .forced ? self.selectedColor : NSColor.clear.cgColor
+        self.manualBtn.state = (!curveEnabled && mode == .forced) ? .on : .off
+        self.manualBtn.layer?.backgroundColor = self.manualBtn.state == .on ? self.selectedColor : NSColor.clear.cgColor
+
+        self.curveBtn.target = self
+        self.curveBtn.state = curveEnabled ? .on : .off
+        self.curveBtn.layer?.backgroundColor = self.curveBtn.state == .on ? self.selectedColor : NSColor.clear.cgColor
         
         self.addArrangedSubview(self.autoBtn)
         self.addArrangedSubview(self.manualBtn)
+        self.addArrangedSubview(self.curveBtn)
         
         NSLayoutConstraint.activate([
             self.autoBtn.heightAnchor.constraint(equalTo: self.heightAnchor, constant: -4),
-            self.manualBtn.heightAnchor.constraint(equalTo: self.heightAnchor, constant: -4)
+            self.manualBtn.heightAnchor.constraint(equalTo: self.heightAnchor, constant: -4),
+            self.curveBtn.heightAnchor.constraint(equalTo: self.heightAnchor, constant: -4)
         ])
     }
     
@@ -1350,33 +1645,31 @@ private class ModeSwitch: NSStackView {
         self.layer?.backgroundColor = (self.isDarkMode ? NSColor(red: 17/255, green: 17/255, blue: 17/255, alpha: 0.25) : NSColor(red: 225/255, green: 225/255, blue: 225/255, alpha: 1)).cgColor
         self.autoBtn.layer?.backgroundColor = self.autoBtn.state == .on ? self.selectedColor : NSColor.clear.cgColor
         self.manualBtn.layer?.backgroundColor = self.manualBtn.state == .on ? self.selectedColor : NSColor.clear.cgColor
+        self.curveBtn.layer?.backgroundColor = self.curveBtn.state == .on ? self.selectedColor : NSColor.clear.cgColor
     }
     
-    public func change(auto: Bool = false, manual: Bool = false) {
+    public func change(auto: Bool = false, manual: Bool = false, curve: Bool = false) {
         self.autoBtn.state = auto ? .on : .off
         self.manualBtn.state = manual ? .on : .off
+        self.curveBtn.state = curve ? .on : .off
         
         self.autoBtn.layer?.backgroundColor = auto ? self.selectedColor : NSColor.clear.cgColor
         self.manualBtn.layer?.backgroundColor = manual ? self.selectedColor : NSColor.clear.cgColor
+        self.curveBtn.layer?.backgroundColor = curve ? self.selectedColor : NSColor.clear.cgColor
     }
     
     @objc private func autoMode() {
-        self.autoBtn.state = .on
-        self.manualBtn.state = .off
-        
-        self.autoBtn.layer?.backgroundColor = self.selectedColor
-        self.manualBtn.layer?.backgroundColor = NSColor.clear.cgColor
-        
+        self.change(auto: true)
         self.autoCallback?()
     }
     
     @objc private func manualMode() {
-        self.autoBtn.state = .off
-        self.manualBtn.state = .on
-        
-        self.autoBtn.layer?.backgroundColor = NSColor.clear.cgColor
-        self.manualBtn.layer?.backgroundColor = self.selectedColor
-        
+        self.change(manual: true)
         self.manualCallback?()
+    }
+
+    @objc private func curveMode() {
+        self.change(curve: true)
+        self.curveCallback?()
     }
 }

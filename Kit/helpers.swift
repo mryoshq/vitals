@@ -17,45 +17,12 @@ import UserNotifications
 import WebKit
 import Metal
 import IOKit.pwr_mgt
-import WidgetKit
+@_exported import SMC
 
 public let machHostPort: mach_port_t = mach_host_self()
 
 public struct LaunchAtLogin {
-    private static let id = "\(Bundle.main.bundleIdentifier!).LaunchAtLogin"
-    
     public static var isEnabled: Bool {
-        get {
-            if #available(macOS 13, *) {
-                return isEnabledNext
-            } else {
-                return isEnabledLegacy
-            }
-        }
-        set {
-            if #available(macOS 13, *) {
-                isEnabledNext = newValue
-            } else {
-                isEnabledLegacy = newValue
-            }
-        }
-    }
-    
-    private static var isEnabledLegacy: Bool {
-        get {
-            guard let jobs = (LaunchAtLogin.self as DeprecationWarningWorkaround.Type).jobsDict else {
-                return false
-            }
-            let job = jobs.first { $0["Label"] as! String == id }
-            return job?["OnDemand"] as? Bool ?? false
-        }
-        set {
-            SMLoginItemSetEnabled(id as CFString, newValue)
-        }
-    }
-    
-    @available(macOS 13, *)
-    private static var isEnabledNext: Bool {
         get { SMAppService.mainApp.status == .enabled }
         set {
             do {
@@ -72,28 +39,8 @@ public struct LaunchAtLogin {
             }
         }
     }
-    
-    public static func migrate() {
-        guard #available(macOS 13, *), !Store.shared.exist(key: "LaunchAtLoginNext") else {
-            return
-        }
-        
-        Store.shared.set(key: "LaunchAtLoginNext", value: true)
-        isEnabledNext = isEnabledLegacy
-        isEnabledLegacy = false
-        try? SMAppService.loginItem(identifier: id).unregister()
-    }
-}
 
-private protocol DeprecationWarningWorkaround {
-    static var jobsDict: [[String: AnyObject]]? { get }
-}
-
-extension LaunchAtLogin: DeprecationWarningWorkaround {
-    @available(*, deprecated)
-    static var jobsDict: [[String: AnyObject]]? {
-        SMCopyAllJobDictionaries(kSMDomainUserLaunchd)?.takeRetainedValue() as? [[String: AnyObject]]
-    }
+    public static func migrate() {}
 }
 
 public protocol KeyValue_p {
@@ -683,6 +630,22 @@ public func syncShell(_ args: String) -> String {
     return output
 }
 
+internal struct Version {
+    let number: (major: Int, minor: Int, patch: Int)
+    let beta: Int?
+
+    init(_ value: String) {
+        let parts = value.replacingOccurrences(of: "v", with: "").condenseWhitespace().components(separatedBy: "-")
+        let numbers = parts[0].split(separator: ".").map { Int($0) ?? 0 }
+        self.number = (
+            numbers.first ?? 0,
+            numbers.indices.contains(1) ? numbers[1] : 0,
+            numbers.indices.contains(2) ? numbers[2] : 0
+        )
+        self.beta = parts.dropFirst().last.map { Int($0.replacingOccurrences(of: "beta", with: "")) ?? 0 }
+    }
+}
+
 public func isNewestVersion(currentVersion: String, latestVersion: String) -> Bool {
     let current = Version(currentVersion)
     let latest = Version(latestVersion)
@@ -1044,216 +1007,134 @@ public enum SMCHelperInstallState {
 
 public class SMCHelper {
     public static let shared = SMCHelper()
-    
-    private let id: String = "eu.exelban.Stats.SMC.Helper"
-    private let plistName: String = "eu.exelban.Stats.SMC.Helper.plist"
-    
+
+    public static let serviceID: String = "com.mryoshq.vitals.smc-helper"
+    public static let expectedVersion: String = "1.0.0"
+    private static let helperBinaryPath: String = "/Library/PrivilegedHelperTools/\(serviceID)"
+    private static let helperPlistPath: String = "/Library/LaunchDaemons/\(serviceID).plist"
+
     public var isInstalled: Bool {
-        if #available(macOS 13, *) {
-            return SMAppService.daemon(plistName: self.plistName).status == .enabled
-        }
-        return self.legacyIsInstalled
+        FileManager.default.isExecutableFile(atPath: Self.helperBinaryPath) &&
+            FileManager.default.fileExists(atPath: Self.helperPlistPath)
     }
-    
-    public var requiresApproval: Bool {
-        if #available(macOS 13, *) {
-            return SMAppService.daemon(plistName: self.plistName).status == .requiresApproval
-        }
-        return false
-    }
-    
+
+    public var requiresApproval: Bool { false }
+
     public func openLoginItems() {
-        if #available(macOS 13, *) {
-            SMAppService.openSystemSettingsLoginItems()
-        }
+        SMAppService.openSystemSettingsLoginItems()
     }
-    
-    private var legacyIsInstalled: Bool {
-        syncShell("ls /Library/PrivilegedHelperTools/").contains(self.id)
-    }
-    
+
     private var connection: NSXPCConnection? = nil
-    
+
     public func setFanSpeed(_ id: Int, speed: Int) {
         guard let helper = self.helper(nil) else { return }
         helper.setFanSpeed(id: id, value: speed) { result in
             if let result, !result.isEmpty {
-                NSLog("set fan speed: \(result)")
+                NSLog("Vitals set fan speed: \(result)")
             }
         }
     }
-    
+
     public func setFanMode(_ id: Int, mode: Int) {
         guard let helper = self.helper(nil) else { return }
         helper.setFanMode(id: id, mode: mode) { result in
             if let result, !result.isEmpty {
-                NSLog("set fan mode: \(result)")
+                NSLog("Vitals set fan mode: \(result)")
             }
         }
     }
-    
+
     public func resetFanControl() {
         guard let helper = self.helper(nil) else { return }
         helper.resetFanControl { _ in }
     }
-    
+
     public func isActive() -> Bool {
-        return self.connection != nil
+        return self.connection != nil || self.isInstalled
     }
-    
+
     public func checkForUpdate() {
-        if #available(macOS 13, *) {
-            self.cleanupLegacyInstall()
-            let status = SMAppService.daemon(plistName: self.plistName).status
-            guard status == .enabled else {
-                print("SMC helper update check skipped: service status \(status.rawValue) for \(Bundle.main.bundleURL.path)")
-                return
+        guard self.isInstalled else { return }
+        guard let helper = self.helper(nil) else { return }
+        helper.version { installedVersion in
+            if installedVersion != Self.expectedVersion {
+                NSLog("Vitals SMC helper version mismatch (\(installedVersion) vs \(Self.expectedVersion))")
             }
         }
-        
-        let helperURL = Bundle.main.bundleURL.appendingPathComponent("Contents/Library/LaunchServices/eu.exelban.Stats.SMC.Helper")
-        guard let helperBundleInfo = CFBundleCopyInfoDictionaryForURL(helperURL as CFURL) as? [String: Any],
-              let helperVersion = helperBundleInfo["CFBundleShortVersionString"] as? String else {
-            print("SMC helper update check skipped: cannot read bundled helper version at \(helperURL.path)")
-            return
-        }
-        guard let helper = self.helper(nil) else {
-            print("SMC helper update check skipped: helper proxy unavailable")
-            return
-        }
-        
-        helper.version { installedHelperVersion in
-            guard installedHelperVersion != helperVersion else { return }
-            print("new version of SMC helper is detected (\(installedHelperVersion) -> \(helperVersion)), going to update...")
-            self.reinstall()
-        }
     }
-    
-    private func reinstall() {
-        let completion: (SMCHelperInstallState) -> Void = { state in
-            if case .enabled = state {
-                print("the new version of SMC helper was successfully installed")
-            } else {
-                print("error when installing a new version of the SMC helper")
-            }
-        }
-        
-        self.uninstall(silent: true) { success in
-            guard success else { return }
-            self.install(completion: completion)
-        }
-    }
-    
+
     public func install(completion: @escaping (_ state: SMCHelperInstallState) -> Void) {
-        if #available(macOS 13, *) {
-            self.cleanupLegacyInstall()
-            let service = SMAppService.daemon(plistName: self.plistName)
-            if service.status == .enabled {
-                completion(.enabled)
-                return
-            }
-            
-            do {
-                try service.register()
-            } catch {
-                print("failed to register SMC helper daemon: \(error.localizedDescription)")
-                if service.status == .requiresApproval {
-                    print("SMC helper requires approval in System Settings > Login Items")
-                    completion(.requiresApproval)
-                    return
-                }
-                print("resetting and retrying")
-                try? service.unregister()
-                do {
-                    try service.register()
-                } catch {
-                    print("failed to register SMC helper daemon after reset: \(error.localizedDescription)")
-                    if service.status == .requiresApproval {
-                        print("SMC helper requires approval in System Settings > Login Items")
-                        completion(.requiresApproval)
-                        return
-                    }
-                    completion(.failed)
-                    return
-                }
-            }
-            
-            switch service.status {
-            case .enabled:
-                completion(.enabled)
-            case .requiresApproval:
-                print("SMC helper requires approval in System Settings > Login Items")
-                completion(.requiresApproval)
-            default:
-                completion(.failed)
-            }
-            
-            return
-        }
-        
-        self.installLegacy(completion: completion)
-    }
-    
-    @available(macOS 13, *)
-    private func cleanupLegacyInstall() {
-        guard self.legacyIsInstalled, let helper = self.helper(nil) else { return }
-        print("legacy SMC helper detected, removing it before registering the SMAppService daemon")
-        helper.uninstall()
-        self.connection?.invalidate()
-        self.connection = nil
-    }
-    
-    private func installLegacy(completion: @escaping (_ state: SMCHelperInstallState) -> Void) {
-        var authRef: AuthorizationRef?
-        var authStatus = AuthorizationCreate(nil, nil, [.preAuthorize], &authRef)
-        
-        guard authStatus == errAuthorizationSuccess else {
-            print("Unable to get a valid empty authorization reference to load Helper daemon")
+        let bundledHelper = Bundle.main.bundleURL
+            .appendingPathComponent("Contents/Library/LaunchServices/\(Self.serviceID)")
+        guard FileManager.default.isExecutableFile(atPath: bundledHelper.path) else {
+            NSLog("Vitals: bundled SMC helper missing at \(bundledHelper.path)")
             completion(.failed)
             return
         }
-        
-        let authItem = kSMRightBlessPrivilegedHelper.withCString { authorizationString in
-            AuthorizationItem(name: authorizationString, valueLength: 0, value: nil, flags: 0)
-        }
-        
-        let pointer = UnsafeMutablePointer<AuthorizationItem>.allocate(capacity: 1)
-        pointer.initialize(to: authItem)
-        
-        defer {
-            pointer.deinitialize(count: 1)
-            pointer.deallocate()
-        }
-        
-        var authRights = AuthorizationRights(count: 1, items: pointer)
-        
-        let flags: AuthorizationFlags = [.interactionAllowed, .extendRights, .preAuthorize]
-        authStatus = AuthorizationCreate(&authRights, nil, flags, &authRef)
-        
-        guard authStatus == errAuthorizationSuccess else {
-            print("Unable to get a valid loading authorization reference to load Helper daemon")
+
+        let plistContent = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0">
+        <dict>
+            <key>Label</key>
+            <string>\(Self.serviceID)</string>
+            <key>ProgramArguments</key>
+            <array>
+                <string>\(Self.helperBinaryPath)</string>
+            </array>
+            <key>MachServices</key>
+            <dict>
+                <key>\(Self.serviceID)</key>
+                <true/>
+            </dict>
+        </dict>
+        </plist>
+        """
+
+        let tmpPlist = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("\(Self.serviceID)-\(UUID().uuidString).plist")
+        do {
+            try plistContent.write(to: tmpPlist, atomically: true, encoding: .utf8)
+        } catch {
             completion(.failed)
             return
         }
-        
-        var error: Unmanaged<CFError>?
-        if SMJobBless(kSMDomainSystemLaunchd, "eu.exelban.Stats.SMC.Helper" as CFString, authRef, &error) == false {
-            let blessError = error!.takeRetainedValue() as Error
-            print("Error while installing the Helper: \(blessError.localizedDescription)")
-            completion(.failed)
-            return
+
+        DispatchQueue.global(qos: .userInitiated).async {
+            defer { try? FileManager.default.removeItem(at: tmpPlist) }
+            let srcBin = Self.shellEscape(bundledHelper.path)
+            let srcPlist = Self.shellEscape(tmpPlist.path)
+            let dstBin = Self.shellEscape(Self.helperBinaryPath)
+            let dstPlist = Self.shellEscape(Self.helperPlistPath)
+
+            let shellCmd = [
+                "/bin/mkdir -p /Library/PrivilegedHelperTools /Library/LaunchDaemons",
+                "/bin/cp -f \(srcBin) \(dstBin)",
+                "/usr/sbin/chown root:wheel \(dstBin)",
+                "/bin/chmod 755 \(dstBin)",
+                "/bin/cp -f \(srcPlist) \(dstPlist)",
+                "/usr/sbin/chown root:wheel \(dstPlist)",
+                "/bin/chmod 644 \(dstPlist)",
+                "/bin/launchctl bootout system \(dstPlist) 2>/dev/null || true",
+                "/bin/launchctl bootstrap system \(dstPlist)"
+            ].joined(separator: " && ")
+
+            let ok = Self.runPrivilegedShell(shellCmd)
+            DispatchQueue.main.async {
+                self.connection?.invalidate()
+                self.connection = nil
+                completion(ok && self.isInstalled ? .enabled : .failed)
+            }
         }
-        
-        AuthorizationFree(authRef!, [])
-        completion(.enabled)
     }
-    
+
     private func helperConnection() -> NSXPCConnection? {
         guard self.connection == nil else {
             return self.connection
         }
-        
-        let connection = NSXPCConnection(machServiceName: "eu.exelban.Stats.SMC.Helper", options: .privileged)
+
+        let connection = NSXPCConnection(machServiceName: Self.serviceID, options: .privileged)
         connection.exportedObject = self
         connection.remoteObjectInterface = NSXPCInterface(with: HelperProtocol.self)
         connection.invalidationHandler = { [weak self] in
@@ -1262,31 +1143,27 @@ public class SMCHelper {
                 self?.connection = nil
             }
         }
-        
+
         self.connection = connection
         self.connection?.resume()
-        
         return self.connection
     }
-    
+
     private func helper(_ completion: ((Bool) -> Void)?) -> HelperProtocol? {
-        guard let helper = self.helperConnection() else {
+        guard self.isInstalled, let conn = self.helperConnection() else {
             completion?(false)
             return nil
         }
-        guard let service = helper.remoteObjectProxyWithErrorHandler({ error in
-            print(error)
+        guard let service = conn.remoteObjectProxyWithErrorHandler({ error in
+            NSLog("Vitals SMC XPC error: \(error.localizedDescription)")
             completion?(false)
         }) as? HelperProtocol else {
             completion?(false)
             return nil
         }
-        
-        service.setSMCPath(Bundle.main.path(forResource: "smc", ofType: nil)!)
-        
         return service
     }
-    
+
     private func restoreFanModes(completion: @escaping (Bool) -> Void) {
         if !Thread.isMainThread {
             DispatchQueue.main.async { self.restoreFanModes(completion: completion) }
@@ -1301,7 +1178,6 @@ public class SMCHelper {
         var success = true
         let finish: (Int, Bool) -> Void = { id, restored in
             DispatchQueue.main.async {
-                // An XPC error and a late reply must count as only one result.
                 guard pending.remove(id) != nil else { return }
                 success = success && restored
                 if pending.isEmpty { completion(success) }
@@ -1315,52 +1191,77 @@ public class SMCHelper {
         for id in ids {
             guard let helper = self.helper({ connected in
                 if !connected { finish(id, false) }
-            }) else { continue }
+            }) else {
+                finish(id, false)
+                continue
+            }
             helper.setFanMode(id: id, mode: FanMode.automatic.rawValue) { result in
                 finish(id, result != nil)
             }
         }
     }
-    
+
     public func uninstall(silent: Bool = false, completion: @escaping (Bool) -> Void = { _ in }) {
         self.uninstall(confirmRemoval: { false }, silent: silent, completion: completion)
     }
-    
+
     public func uninstall(confirmRemoval: @escaping () -> Bool, silent: Bool = false, completion: @escaping (Bool) -> Void = { _ in }) {
         self.restoreFanModes { restored in
             guard restored || confirmRemoval() else {
-                print("failed to restore fan modes; SMC helper was not removed")
                 completion(false)
                 return
             }
-            if #available(macOS 13, *) {
-                SMAppService.daemon(plistName: self.plistName).unregister { error in
-                    DispatchQueue.main.async {
-                        if let error {
-                            print("failed to unregister SMC helper daemon: \(error.localizedDescription)")
-                            completion(false)
-                            return
-                        }
-                        self.connection?.invalidate()
-                        self.connection = nil
+            if let helper = self.helper(nil) {
+                helper.uninstall()
+                self.connection?.invalidate()
+                self.connection = nil
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                    if !self.isInstalled {
                         if !silent {
                             NotificationCenter.default.post(name: .fanHelperState, object: nil, userInfo: ["state": false])
                         }
                         completion(true)
+                    } else {
+                        self.forceAdminUninstall(silent: silent, completion: completion)
                     }
                 }
-                return
+            } else {
+                self.forceAdminUninstall(silent: silent, completion: completion)
             }
-            guard let helper = self.helper(nil) else {
-                completion(false)
-                return
-            }
-            helper.uninstall()
-            if !silent {
-                NotificationCenter.default.post(name: .fanHelperState, object: nil, userInfo: ["state": false])
-            }
-            completion(true)
         }
+    }
+
+    private func forceAdminUninstall(silent: Bool, completion: @escaping (Bool) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let dstBin = Self.shellEscape(Self.helperBinaryPath)
+            let dstPlist = Self.shellEscape(Self.helperPlistPath)
+            let cmd = "/bin/launchctl bootout system \(dstPlist) 2>/dev/null || true; /bin/rm -f \(dstPlist) \(dstBin)"
+            let ok = Self.runPrivilegedShell(cmd)
+            DispatchQueue.main.async {
+                self.connection?.invalidate()
+                self.connection = nil
+                let removed = ok && !self.isInstalled
+                if removed && !silent {
+                    NotificationCenter.default.post(name: .fanHelperState, object: nil, userInfo: ["state": false])
+                }
+                completion(removed)
+            }
+        }
+    }
+
+    private static func shellEscape(_ value: String) -> String {
+        "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
+    private static func runPrivilegedShell(_ command: String) -> Bool {
+        let escaped = command
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+        let source = "do shell script \"\(escaped)\" with administrator privileges"
+        guard let script = NSAppleScript(source: source) else { return false }
+        var errorDict: NSDictionary?
+        script.executeAndReturnError(&errorDict)
+        return errorDict == nil
     }
 }
 
@@ -1466,6 +1367,8 @@ public class AppIcon: NSImageView {
         super.init(frame: NSRect(x: 0, y: 3, width: AppIcon.size.width, height: AppIcon.size.height))
         
         self.image = NSImage(named: NSImage.Name("MenuBarIcon"))
+            ?? NSImage(systemSymbolName: "waveform.path.ecg", accessibilityDescription: "Vitals")
+        self.image?.isTemplate = true
         self.imageScaling = .scaleProportionallyDown
     }
     
@@ -2138,88 +2041,6 @@ public class GPUStressTest {
     }
 }
 
-public final class SystemWidgetUpdates {
-    public static let shared = SystemWidgetUpdates()
-    
-    private let queue = DispatchQueue(label: "eu.exelban.Stats.SystemWidgetUpdates", qos: .utility)
-    private let encoder = JSONEncoder()
-    private let interval: TimeInterval
-    private var pending: [String: () -> [String]] = [:]
-    private var configuredKinds: Set<String> = []
-    private var nextConfigurationCheck: TimeInterval = 0
-    private var checkingConfigurations = false
-    
-    init(interval: TimeInterval = 5) {
-        self.interval = interval
-        self.encoder.outputFormatting = .sortedKeys
-    }
-    
-    public func update<T: Encodable>(_ value: T, key: String, kinds: [String], defaults: UserDefaults?) {
-        guard let defaults else { return }
-        self.queue.async {
-            guard defaults.bool(forKey: "systemWidgetsUpdates_state") else { return }
-            self.refreshConfigurations()
-            guard !self.activeKinds(kinds, defaults: defaults).isEmpty else { return }
-            
-            let schedule = self.pending.isEmpty
-            self.pending[key] = {
-                guard defaults.bool(forKey: "systemWidgetsUpdates_state") else { return [] }
-                let activeKinds = self.activeKinds(kinds, defaults: defaults)
-                guard !activeKinds.isEmpty, let data = try? self.encoder.encode(value), data != defaults.data(forKey: key) else { return [] }
-                defaults.set(data, forKey: key)
-                return activeKinds
-            }
-            if schedule {
-                self.queue.asyncAfter(deadline: .now() + self.interval) {
-                    self.flush()
-                }
-            }
-        }
-    }
-    
-    private func activeKinds(_ kinds: [String], defaults: UserDefaults) -> [String] {
-        kinds.filter { self.configuredKinds.contains($0) || SystemWidgetUpdates.isWidgetActive(defaults, [$0]) }
-    }
-    
-    private func refreshConfigurations() {
-        let now = ProcessInfo.processInfo.systemUptime
-        guard !self.checkingConfigurations, now >= self.nextConfigurationCheck else { return }
-        self.checkingConfigurations = true
-        self.nextConfigurationCheck = now + 60
-        WidgetCenter.shared.getCurrentConfigurations { result in
-            self.queue.async {
-                self.checkingConfigurations = false
-                if case let .success(configurations) = result {
-                    self.configuredKinds = Set(configurations.map { $0.kind })
-                }
-            }
-        }
-    }
-    
-    private func flush() {
-        let updates = self.pending
-        self.pending.removeAll(keepingCapacity: true)
-        var kinds: Set<String> = []
-        for update in updates.values {
-            kinds.formUnion(update())
-        }
-        for kind in kinds {
-            WidgetCenter.shared.reloadTimelines(ofKind: kind)
-        }
-    }
-    
-    static func isWidgetActive(_ defaults: UserDefaults?, _ widgets: [String]) -> Bool {
-        for name in widgets {
-            guard let lastUpdate = defaults?.double(forKey: name) else { return false }
-            let timeSinceUpdate = Date().timeIntervalSince1970 - lastUpdate
-            if timeSinceUpdate < 60 {
-                return true
-            }
-        }
-        return false
-    }
-}
-
 public func countryFlag(_ code: String) -> String? {
     let uppercased = code.uppercased()
     guard uppercased.count == 2 else { return nil }
@@ -2502,7 +2323,7 @@ internal struct PopupHotKey: Hashable {
 }
 
 public final class PopupHotKeys {
-    private static let signature: OSType = 0x53746174 // Stat
+    private static let signature: OSType = 0x5669746C // Vitl
     private let modules: [Module]
     private var handler: EventHandlerRef?
     private var hotKeys: [EventHotKeyRef] = []

@@ -11,6 +11,7 @@
 
 import Cocoa
 import Kit
+import CVitalsBridge
 
 internal class SensorsReader: Reader<Sensors_List> {
     static let HIDtypes: [SensorType] = [.temperature, .voltage]
@@ -64,13 +65,7 @@ internal class SensorsReader: Reader<Sensors_List> {
     
     private func updateSensorList(_ transform: ([Sensor_p]) -> [Sensor_p]) {
         self.list.update { current in
-            let sensors = transform(current)
-            var names: [String: String] = [:]
-            for sensor in sensors where sensor.group != .unknown && names[sensor.key] == nil {
-                names[sensor.key] = sensor.name
-            }
-            SystemStats.shared.setSensorNames(names)
-            return sensors
+            transform(current)
         }
     }
     

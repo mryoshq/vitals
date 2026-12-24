@@ -5,7 +5,7 @@
 	<key>Name</key>
 	<string>Sensors</string>
 	<key>State</key>
-	<false/>
+	<true/>
 	<key>Symbol</key>
 	<string>fanblades.fill</string>
 	<key>AlternativeSymbol</key>
@@ -22,7 +22,7 @@
 		<key>mini</key>
 		<dict>
 			<key>Default</key>
-			<true/>
+			<false/>
 			<key>Title</key>
 			<string>Sensor</string>
 			<key>Preview</key>

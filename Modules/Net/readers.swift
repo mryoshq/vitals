@@ -25,9 +25,8 @@ extension CWPHYMode: @retroactive CustomStringConvertible {
         case .mode11g:  return "802.11g"
         case .mode11n:  return "802.11n"
         case .mode11ax: return "802.11ax"
-        case .mode11be: return "802.11be"
         case .modeNone: return "none"
-        @unknown default: return "unknown"
+        @unknown default: return self.rawValue == 7 ? "802.11be" : "unknown"
         }
     }
 }
@@ -101,7 +100,7 @@ extension CWChannel {
 
 internal class UsageReader: Reader<Network_Usage>, CWEventDelegate, CLLocationManagerDelegate {
     private var reachability: Reachability = Reachability(start: true)
-    private let variablesQueue = DispatchQueue(label: "eu.exelban.NetworkUsageReader")
+    private let variablesQueue = DispatchQueue(label: "com.mryoshq.vitals.NetworkUsageReader")
     private var _usage: Network_Usage = Network_Usage()
     public var usage: Network_Usage {
         get { self.variablesQueue.sync { self._usage } }
@@ -209,7 +208,7 @@ internal class UsageReader: Reader<Network_Usage>, CWEventDelegate, CLLocationMa
     
     private var lastDetailsReadTS: Date = .distantPast
     
-    private let detailsQueue = DispatchQueue(label: "eu.exelban.NetworkDetailsReader")
+    private let detailsQueue = DispatchQueue(label: "com.mryoshq.vitals.NetworkDetailsReader")
     private var _detailsInProgress: Bool = false
     private var detailsInProgress: Bool {
         get { self.variablesQueue.sync { self._detailsInProgress } }
@@ -507,7 +506,7 @@ internal class UsageReader: Reader<Network_Usage>, CWEventDelegate, CLLocationMa
             }
         }
         
-        if let prefs = SCPreferencesCreate(nil, "Stats" as CFString, nil), let services = SCNetworkServiceCopyAll(prefs) as? [SCNetworkService] {
+        if let prefs = SCPreferencesCreate(nil, "Vitals" as CFString, nil), let services = SCNetworkServiceCopyAll(prefs) as? [SCNetworkService] {
             for service in services {
                 if let interface = SCNetworkServiceGetInterface(service), let name = SCNetworkInterfaceGetBSDName(interface), name as String == interfaceID,
                    let serviceID = SCNetworkServiceGetServiceID(service) {
@@ -662,35 +661,38 @@ internal class UsageReader: Reader<Network_Usage>, CWEventDelegate, CLLocationMa
     
     private func getPublicIP() {
         guard self.publicIPState else { return }
-        
-        struct Addr_s: Decodable {
-            let ipv4: String?
-            let ipv6: String?
-            let country: String?
+
+        func parseCloudflareTrace(_ response: String) -> (ip: String?, country: String?) {
+            var ip: String?
+            var country: String?
+            for line in response.split(separator: "\n") {
+                if line.hasPrefix("ip=") {
+                    ip = String(line.dropFirst(3)).trimmingCharacters(in: .whitespacesAndNewlines)
+                } else if line.hasPrefix("loc=") {
+                    country = String(line.dropFirst(4)).trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+            }
+            return (ip, country)
         }
-        
+
         DispatchQueue.global(qos: .userInitiated).async {
-            let response = syncShell("curl -s -4 https://ip.mac-stats.com")
-            if !response.isEmpty, let data = response.data(using: .utf8),
-               let addr = try? JSONDecoder().decode(Addr_s.self, from: data) {
-                if let ip = addr.ipv4, self.isIPv4(ip) {
-                    self.usage.raddr.v4 = ip
-                }
-                if let countryCode = addr.country {
-                    self.usage.raddr.countryCode = countryCode
-                }
+            let response = syncShell("curl -s -4 --max-time 5 https://1.1.1.1/cdn-cgi/trace")
+            let parsed = parseCloudflareTrace(response)
+            if let ip = parsed.ip, self.isIPv4(ip) {
+                self.usage.raddr.v4 = ip
+            }
+            if let countryCode = parsed.country, !countryCode.isEmpty {
+                self.usage.raddr.countryCode = countryCode
             }
         }
         DispatchQueue.global(qos: .userInitiated).async {
-            let response = syncShell("curl -s -6 https://ip.mac-stats.com")
-            if !response.isEmpty, let data = response.data(using: .utf8),
-               let addr = try? JSONDecoder().decode(Addr_s.self, from: data) {
-                if let ip = addr.ipv6, !self.isIPv4(ip) {
-                    self.usage.raddr.v6 = ip
-                }
-                if let countryCode = addr.country {
-                    self.usage.raddr.countryCode = countryCode
-                }
+            let response = syncShell("curl -s -6 --max-time 5 https://1.1.1.1/cdn-cgi/trace")
+            let parsed = parseCloudflareTrace(response)
+            if let ip = parsed.ip, !self.isIPv4(ip) {
+                self.usage.raddr.v6 = ip
+            }
+            if let countryCode = parsed.country, !countryCode.isEmpty {
+                self.usage.raddr.countryCode = countryCode
             }
         }
     }
@@ -968,7 +970,7 @@ internal class ConnectivityReaderWrapper {
 
 // inspired by https://github.com/samiyr/SwiftyPing
 internal class ConnectivityReader: Reader<Network_Connectivity> {
-    private let variablesQueue = DispatchQueue(label: "eu.exelban.ConnectivityReaderQueue")
+    private let variablesQueue = DispatchQueue(label: "com.mryoshq.vitals.ConnectivityReaderQueue")
     
     private var httpTask: URLSessionDataTask?
     private var generation: UInt = 0

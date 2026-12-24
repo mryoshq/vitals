@@ -5,7 +5,7 @@
 	<key>Name</key>
 	<string>Network</string>
 	<key>State</key>
-	<true/>
+	<false/>
 	<key>Symbol</key>
 	<string>network</string>
 	<key>Widgets</key>
