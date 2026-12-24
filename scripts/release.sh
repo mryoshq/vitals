@@ -48,7 +48,7 @@ cask "${SLUG}" do
 
   url "https://github.com/mryoshq/${SLUG}/releases/download/v#{version}/${APP_NAME}-#{version}-${ARCH}.dmg"
   name "${APP_NAME}"
-  desc "Lean, native macOS menu bar hardware monitor with active SMC fan control and curves"
+  desc "Menu bar hardware telemetry monitor with active SMC fan control and curves"
   homepage "https://github.com/mryoshq/${SLUG}"
 
   livecheck do
@@ -56,8 +56,8 @@ cask "${SLUG}" do
     strategy :github_latest
   end
 
-  depends_on macos: :sonoma
   depends_on arch: :arm64
+  depends_on macos: :sonoma
 
   app "${APP_NAME}.app"
 
