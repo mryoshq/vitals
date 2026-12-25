@@ -316,7 +316,7 @@
       el.statusDot.className = "status-dot";
       el.statusText.textContent = "Waiting for first Mac push";
       renderFans(null, state);
-      renderQuotaBar(state.quotabar, state.quotaBarAgeSeconds);
+      renderQuotaBar(state.quotabar, state.quotabarAgeSeconds);
       return;
     }
 
@@ -372,7 +372,7 @@
 
     renderSparkline(state.history);
     renderFans(v, state);
-    renderQuotaBar(state.quotabar, state.quotaBarAgeSeconds);
+    renderQuotaBar(state.quotabar, state.quotabarAgeSeconds);
   }
 
   async function sendFanCommand(action) {
