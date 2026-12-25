@@ -37,6 +37,11 @@
     </header>
 
     <main id="dashboard" tabindex="-1" class="stack">
+      <div id="offline-banner" class="offline-banner" role="status" hidden>
+        <strong id="offline-title">Mac asleep or unreachable</strong>
+        <span id="offline-sub">Showing last saved snapshot while waiting to reconnect.</span>
+      </div>
+
       <section class="panel telemetry-panel" aria-labelledby="telemetry-heading">
         <div class="panel-head">
           <h2 id="telemetry-heading">System vitals</h2>
@@ -108,6 +113,20 @@
 
         <div id="quota-content" class="quota-grid">
           <p class="empty-note">Configure the same Relay URL and Ingest Token in QuotaBar Settings to stream Claude and Antigravity limits here.</p>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="procs-heading">
+        <div class="panel-head">
+          <h2 id="procs-heading">Top processes</h2>
+          <div class="proc-tabs" role="tablist" aria-label="Sort top processes">
+            <button type="button" class="proc-tab is-active" data-proc-tab="cpu" role="tab" aria-selected="true">CPU</button>
+            <button type="button" class="proc-tab" data-proc-tab="ram" role="tab" aria-selected="false">RAM</button>
+          </div>
+        </div>
+
+        <div id="proc-list" class="proc-list">
+          <p class="empty-note">Waiting for process telemetry from Vitals.</p>
         </div>
       </section>
 

@@ -1,0 +1,19 @@
+name: Feature request
+description: Suggest a lean, privacy-first enhancement
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or goal
+      description: What workflow or metric would this improve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the behavior while keeping dependencies minimal and outbound networking opt-in.
+    validations:
+      required: true

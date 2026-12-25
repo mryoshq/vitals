@@ -76,17 +76,26 @@ type DiskSnapshot struct {
 	WriteBps    int64   `json:"writeBps"`
 }
 
+type ProcessSnapshot struct {
+	PID        int     `json:"pid"`
+	Name       string  `json:"name"`
+	CPUPercent float64 `json:"cpuPercent,omitempty"`
+	MemMB      float64 `json:"memMB,omitempty"`
+}
+
 type VitalsSnapshot struct {
-	Host                 string          `json:"host"`
-	SentAt               time.Time       `json:"sentAt"`
-	CPU                  CPUSnapshot     `json:"cpu"`
-	GPU                  GPUSnapshot     `json:"gpu"`
-	RAM                  RAMSnapshot     `json:"ram"`
-	Fans                 []FanSnapshot   `json:"fans"`
-	Battery              BatterySnapshot `json:"battery"`
-	Network              NetworkSnapshot `json:"network"`
-	Disk                 DiskSnapshot    `json:"disk"`
-	RemoteControlEnabled bool            `json:"remoteControlEnabled"`
+	Host                 string            `json:"host"`
+	SentAt               time.Time         `json:"sentAt"`
+	CPU                  CPUSnapshot       `json:"cpu"`
+	GPU                  GPUSnapshot       `json:"gpu"`
+	RAM                  RAMSnapshot       `json:"ram"`
+	Fans                 []FanSnapshot     `json:"fans"`
+	Battery              BatterySnapshot   `json:"battery"`
+	Network              NetworkSnapshot   `json:"network"`
+	Disk                 DiskSnapshot      `json:"disk"`
+	TopCPU               []ProcessSnapshot `json:"topCpu,omitempty"`
+	TopRAM               []ProcessSnapshot `json:"topRam,omitempty"`
+	RemoteControlEnabled bool              `json:"remoteControlEnabled"`
 }
 
 type QuotaWindowPayload struct {
@@ -101,6 +110,14 @@ type QuotaWindowPayload struct {
 	IsUntouched      bool   `json:"isUntouched,omitempty"`
 }
 
+type QuotaSessionPayload struct {
+	ModelName          string   `json:"modelName,omitempty"`
+	WorkspaceName      string   `json:"workspaceName,omitempty"`
+	ContextUsedPercent *float64 `json:"contextUsedPercent,omitempty"`
+	TotalCostUSD       *float64 `json:"totalCostUSD,omitempty"`
+	UpdatedAt          string   `json:"updatedAt,omitempty"`
+}
+
 type QuotaProviderSnapshot struct {
 	Provider      string               `json:"provider"`
 	Status        string               `json:"status"`
@@ -109,6 +126,7 @@ type QuotaProviderSnapshot struct {
 	StatusMessage string               `json:"statusMessage,omitempty"`
 	FetchedAt     time.Time            `json:"fetchedAt"`
 	Windows       []QuotaWindowPayload `json:"windows"`
+	ActiveSession *QuotaSessionPayload `json:"activeSession,omitempty"`
 }
 
 type QuotaAlertEventPayload struct {
@@ -606,10 +624,18 @@ func main() {
 		statePath = "/data/state.json"
 	}
 
+	dashboardURL := strings.TrimSpace(os.Getenv("RELAY_PUBLIC_URL"))
+	if dashboardURL == "" {
+		if ntfyBase := strings.TrimSpace(os.Getenv("NTFY_BASE_URL")); ntfyBase != "" {
+			dashboardURL = strings.TrimSuffix(strings.TrimRight(ntfyBase, "/"), ":8443")
+		}
+	}
+
 	alertCfg := AlertConfig{
 		NtfyURL:             os.Getenv("NTFY_INTERNAL_URL"),
 		NtfyTopic:           os.Getenv("NTFY_TOPIC"),
 		NtfyToken:           os.Getenv("NTFY_TOKEN"),
+		DashboardURL:        dashboardURL,
 		OverheatTempC:       envFloat("OVERHEAT_TEMP_C", 90),
 		OverheatDuration:    time.Duration(envInt("OVERHEAT_DURATION_SEC", 30)) * time.Second,
 		RAMCriticalDuration: time.Duration(envInt("RAM_CRITICAL_DURATION_SEC", 30)) * time.Second,

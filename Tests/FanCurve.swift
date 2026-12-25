@@ -27,4 +27,33 @@ struct FanCurveTests {
         #expect(FanCurveConfig.shouldApply(newRPM: 5350, lastAppliedRPM: 5310, minRPM: 1350, maxRPM: 5350))
         #expect(!FanCurveConfig.shouldApply(newRPM: 1350, lastAppliedRPM: 1350, minRPM: 1350, maxRPM: 5350))
     }
+
+    @Test func powerTransitionPausesCurvesOnBatteryAndRestoresOnAC() {
+        let pause = FanCurveController.evaluatePowerTransition(
+            quietOnBatteryEnabled: true,
+            wasOnBattery: false,
+            isOnBattery: true,
+            activeCurveFanIDs: [1, 0],
+            suspendedFanIDs: []
+        )
+        #expect(pause == .pauseCurvesOnBattery([0, 1]))
+
+        let stayQuiet = FanCurveController.evaluatePowerTransition(
+            quietOnBatteryEnabled: true,
+            wasOnBattery: true,
+            isOnBattery: true,
+            activeCurveFanIDs: [],
+            suspendedFanIDs: [0, 1]
+        )
+        #expect(stayQuiet == .none)
+
+        let restore = FanCurveController.evaluatePowerTransition(
+            quietOnBatteryEnabled: true,
+            wasOnBattery: true,
+            isOnBattery: false,
+            activeCurveFanIDs: [],
+            suspendedFanIDs: [0, 1]
+        )
+        #expect(restore == .restoreCurvesOnAC([0, 1]))
+    }
 }

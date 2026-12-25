@@ -1,10 +1,14 @@
 (() => {
   const TOKEN_KEY = "vitals_relay_control_token";
+  const CACHE_KEY = "vitals_relay_cached_state_v1";
 
   const el = {
     hostName: document.getElementById("host-name"),
     statusDot: document.getElementById("status-dot"),
     statusText: document.getElementById("status-text"),
+    offlineBanner: document.getElementById("offline-banner"),
+    offlineTitle: document.getElementById("offline-title"),
+    offlineSub: document.getElementById("offline-sub"),
     thermalPeak: document.getElementById("thermal-peak"),
     mTemps: document.getElementById("m-temps"),
     mGpu: document.getElementById("m-gpu"),
@@ -24,6 +28,8 @@
     presetButtons: Array.from(document.querySelectorAll(".preset-btn")),
     quotaAge: document.getElementById("quota-age"),
     quotaContent: document.getElementById("quota-content"),
+    procList: document.getElementById("proc-list"),
+    procTabs: Array.from(document.querySelectorAll(".proc-tab")),
     mBattery: document.getElementById("m-battery"),
     mBatterySub: document.getElementById("m-battery-sub"),
     mDisk: document.getElementById("m-disk"),
@@ -43,8 +49,41 @@
   };
 
   let latestState = null;
+  let activeProcTab = "cpu";
   let eventSource = null;
   let reconnectTimer = null;
+
+  function saveCachedState(state) {
+    try {
+      localStorage.setItem(CACHE_KEY, JSON.stringify({ savedAt: Date.now(), state }));
+    } catch {
+      // Ignore quota/private-mode storage errors.
+    }
+  }
+
+  function loadCachedState() {
+    try {
+      const raw = localStorage.getItem(CACHE_KEY);
+      if (!raw) return null;
+      return JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  }
+
+  function setOfflineBanner(visible, savedAtMs = null) {
+    if (!el.offlineBanner) return;
+    el.offlineBanner.hidden = !visible;
+    if (visible) {
+      el.offlineTitle.textContent = "Mac asleep or unreachable";
+      if (savedAtMs) {
+        const ageSec = Math.max(0, Math.round((Date.now() - savedAtMs) / 1000));
+        el.offlineSub.textContent = `Showing last saved snapshot (${formatAge(ageSec)}). Reconnects automatically when Mac wakes.`;
+      } else {
+        el.offlineSub.textContent = "Waiting for your Mac to wake on Tailscale.";
+      }
+    }
+  }
 
   function getControlToken() {
     try {
@@ -300,7 +339,68 @@
           card.appendChild(wrap);
         }
       }
+
+      if (item.data.activeSession && (item.data.activeSession.modelName || item.data.activeSession.workspaceName)) {
+        const s = item.data.activeSession;
+        const strip = document.createElement("div");
+        strip.className = "session-strip";
+
+        const left = document.createElement("span");
+        left.className = "session-model";
+        left.textContent = [s.modelName, s.workspaceName].filter(Boolean).join(" · ");
+
+        const parts = [];
+        if (typeof s.contextUsedPercent === "number" && Number.isFinite(s.contextUsedPercent)) {
+          parts.push(`${Math.round(s.contextUsedPercent)}% ctx`);
+        }
+        if (typeof s.totalCostUSD === "number" && Number.isFinite(s.totalCostUSD) && s.totalCostUSD > 0) {
+          parts.push(`$${s.totalCostUSD.toFixed(2)}`);
+        }
+        const right = document.createElement("span");
+        right.className = "session-meta";
+        right.textContent = parts.join(" · ") || "Active session";
+
+        strip.append(left, right);
+        card.appendChild(strip);
+      }
+
       el.quotaContent.appendChild(card);
+    }
+  }
+
+  function renderTopProcesses(vitals) {
+    if (!el.procList) return;
+    const list = vitals
+      ? (activeProcTab === "ram" ? vitals.topRam : vitals.topCpu)
+      : null;
+
+    if (!Array.isArray(list) || list.length === 0) {
+      el.procList.innerHTML = `<p class="empty-note">Waiting for ${activeProcTab.toUpperCase()} process breakdown from Vitals.</p>`;
+      return;
+    }
+
+    el.procList.innerHTML = "";
+    for (const p of list.slice(0, 5)) {
+      const row = document.createElement("div");
+      row.className = "proc-row";
+
+      const name = document.createElement("span");
+      name.className = "proc-name";
+      name.textContent = p.name || `PID ${p.pid}`;
+
+      const val = document.createElement("span");
+      val.className = "proc-val";
+      if (activeProcTab === "ram") {
+        const mb = Number(p.memMB || 0);
+        val.textContent = mb >= 1024 ? `${(mb / 1024).toFixed(2)} GB` : `${Math.round(mb)} MB`;
+      } else {
+        const pct = Number(p.cpuPercent || 0);
+        val.textContent = `${pct.toFixed(pct >= 10 ? 0 : 1)}%`;
+        if (pct >= 80) val.classList.add("tone-warn");
+      }
+
+      row.append(name, val);
+      el.procList.appendChild(row);
     }
   }
 
@@ -373,6 +473,7 @@
     renderSparkline(state.history);
     renderFans(v, state);
     renderQuotaBar(state.quotabar, state.quotabarAgeSeconds);
+    renderTopProcesses(v);
   }
 
   async function sendFanCommand(action) {
@@ -476,6 +577,24 @@
     btn.addEventListener("click", () => sendFanCommand(btn.dataset.action));
   }
 
+  for (const tab of el.procTabs) {
+    tab.addEventListener("click", () => {
+      activeProcTab = tab.dataset.procTab || "cpu";
+      for (const t of el.procTabs) {
+        const active = t === tab;
+        t.classList.toggle("is-active", active);
+        t.setAttribute("aria-selected", active ? "true" : "false");
+      }
+      if (latestState && latestState.vitals) {
+        renderTopProcesses(latestState.vitals);
+      }
+    });
+  }
+
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("/sw.js").catch(() => {});
+  }
+
   function disconnectSSE() {
     if (reconnectTimer) {
       clearTimeout(reconnectTimer);
@@ -493,19 +612,33 @@
     eventSource = new EventSource("/api/events");
     eventSource.addEventListener("state", (ev) => {
       try {
-        render(JSON.parse(ev.data));
+        const parsed = JSON.parse(ev.data);
+        setOfflineBanner(false);
+        saveCachedState(parsed);
+        render(parsed);
       } catch {
         // Ignore malformed frame.
       }
     });
     eventSource.onerror = () => {
       disconnectSSE();
+      const cached = loadCachedState();
       el.statusDot.className = "status-dot is-offline";
-      el.statusText.textContent = "Reconnecting...";
+      el.statusText.textContent = "Mac asleep / offline";
+      setOfflineBanner(true, cached ? cached.savedAt : null);
+      if (!latestState && cached && cached.state) {
+        render(cached.state);
+      }
       if (!document.hidden) {
-        reconnectTimer = setTimeout(connectSSE, 3000);
+        reconnectTimer = setTimeout(connectSSE, 4000);
       }
     };
+  }
+
+  // Hydrate immediately from cached state while connecting over Tailscale.
+  const initialCache = loadCachedState();
+  if (initialCache && initialCache.state) {
+    render(initialCache.state);
   }
 
   // Pause background network & redraw work when tab/PWA is hidden (zero battery/GPU drain).

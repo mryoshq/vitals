@@ -16,6 +16,7 @@ type AlertConfig struct {
 	NtfyURL             string
 	NtfyTopic           string
 	NtfyToken           string
+	DashboardURL        string
 	OverheatTempC       float64
 	OverheatDuration    time.Duration
 	RAMCriticalDuration time.Duration
@@ -82,6 +83,11 @@ func postToNtfy(ctx context.Context, client *http.Client, cfg AlertConfig, msg A
 	if msg.Tags != "" {
 		req.Header.Set("Tags", sanitizeHeader(msg.Tags))
 	}
+	if dashURL := strings.TrimSpace(cfg.DashboardURL); dashURL != "" {
+		cleanURL := sanitizeHeader(dashURL)
+		req.Header.Set("Click", cleanURL)
+		req.Header.Set("Actions", fmt.Sprintf("view, Open Dashboard, %s", cleanURL))
+	}
 	if strings.TrimSpace(cfg.NtfyToken) != "" {
 		req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(cfg.NtfyToken))
 	}
@@ -147,9 +153,13 @@ func (e *AlertEngine) EvaluateVitals(ctx context.Context, snap VitalsSnapshot) [
 		cooledDown := e.lastOverheatSent.IsZero() || now.Sub(e.lastOverheatSent) >= e.cfg.Cooldown
 		if sustained >= e.cfg.OverheatDuration && cooledDown {
 			e.lastOverheatSent = now
+			body := fmt.Sprintf("CPU %.0f°C | GPU %.0f°C | Load %.0f%% | Sustained %ds", snap.CPU.TempC, snap.GPU.TempC, snap.CPU.Total, int(sustained.Seconds()))
+			if len(snap.TopCPU) > 0 && strings.TrimSpace(snap.TopCPU[0].Name) != "" {
+				body += fmt.Sprintf(" | Top: %s (%.0f%%)", snap.TopCPU[0].Name, snap.TopCPU[0].CPUPercent)
+			}
 			toSend = append(toSend, AlertMessage{
 				Title:    fmt.Sprintf("%s Overheat (%s %.0f°C)", host, peakSource, math.Round(peakTemp)),
-				Body:     fmt.Sprintf("CPU %.0f°C | GPU %.0f°C | Load %.0f%% | Sustained %ds", snap.CPU.TempC, snap.GPU.TempC, snap.CPU.Total, int(sustained.Seconds())),
+				Body:     body,
 				Priority: 4,
 				Tags:     "thermometer,warning",
 			})
@@ -167,9 +177,18 @@ func (e *AlertEngine) EvaluateVitals(ctx context.Context, snap VitalsSnapshot) [
 		cooledDown := e.lastRAMCritSent.IsZero() || now.Sub(e.lastRAMCritSent) >= e.cfg.Cooldown
 		if sustained >= e.cfg.RAMCriticalDuration && cooledDown {
 			e.lastRAMCritSent = now
+			body := fmt.Sprintf("Used %.1f / %.1f GB | Swap %.1f GB", snap.RAM.UsedGB, snap.RAM.TotalGB, snap.RAM.SwapGB)
+			if len(snap.TopRAM) > 0 && strings.TrimSpace(snap.TopRAM[0].Name) != "" {
+				top := snap.TopRAM[0]
+				if top.MemMB >= 1024 {
+					body += fmt.Sprintf(" | Top: %s (%.1f GB)", top.Name, top.MemMB/1024.0)
+				} else if top.MemMB > 0 {
+					body += fmt.Sprintf(" | Top: %s (%.0f MB)", top.Name, top.MemMB)
+				}
+			}
 			toSend = append(toSend, AlertMessage{
 				Title:    fmt.Sprintf("%s Critical Memory Pressure (%.0f%%)", host, snap.RAM.Percent),
-				Body:     fmt.Sprintf("Used %.1f / %.1f GB | Swap %.1f GB", snap.RAM.UsedGB, snap.RAM.TotalGB, snap.RAM.SwapGB),
+				Body:     body,
 				Priority: 4,
 				Tags:     "warning",
 			})
@@ -220,9 +239,13 @@ func (e *AlertEngine) EvaluateQuotaBar(ctx context.Context, payload QuotaBarPayl
 		e.sentAlertIDs[ev.ID] = now
 		prio := 3
 		tags := "sparkles"
-		if ev.Kind == "lowQuota" {
+		switch ev.Kind {
+		case "lowQuota":
 			prio = 4
 			tags = "hourglass,warning"
+		case "paceWarning":
+			prio = 3
+			tags = "chart_with_upwards_trend,warning"
 		}
 		toSend = append(toSend, AlertMessage{
 			Title:    ev.Title,

@@ -513,6 +513,107 @@ button {
   gap: 8px;
 }
 
+.offline-banner {
+  display: grid;
+  gap: 2px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 0.82rem;
+}
+
+.offline-banner strong {
+  color: var(--amber);
+  font-weight: 600;
+}
+
+.offline-banner span {
+  color: var(--muted);
+  font-size: 0.76rem;
+}
+
+.session-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-block-start: 4px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 0.74rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.session-model {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.session-meta {
+  color: var(--muted);
+}
+
+.proc-tabs {
+  display: inline-flex;
+  gap: 4px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.proc-tab {
+  min-block-size: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.proc-tab.is-active {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.proc-list {
+  display: grid;
+  gap: 6px;
+}
+
+.proc-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: var(--surface-2);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.proc-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+}
+
+.proc-val {
+  flex: none;
+  font-weight: 600;
+  color: var(--ink);
+}
+
 @container (max-width: 340px) {
   .io-grid {
     grid-template-columns: 1fr;

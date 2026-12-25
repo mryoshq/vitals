@@ -73,13 +73,98 @@ public struct FanCurveConfig: Codable, Equatable {
     }
 }
 
+public enum PowerFanTransition: Equatable {
+    case none
+    case pauseCurvesOnBattery([Int])
+    case restoreCurvesOnAC([Int])
+}
+
 public final class FanCurveController {
     public static let shared = FanCurveController()
+    public static let quietOnBatteryKey = "fan_quiet_on_battery"
 
     private let lock = NSLock()
     private var lastAppliedRPM: [Int: Int] = [:]
     private var lastAppliedTarget: [Int: Int] = [:]
+    private var suspendedCurvesForBattery: Set<Int> = []
+    private var lastOnBattery: Bool?
     private var sleeping = false
+
+    public static var quietOnBatteryEnabled: Bool {
+        get { Store.shared.bool(key: Self.quietOnBatteryKey, defaultValue: false) }
+        set { Store.shared.set(key: Self.quietOnBatteryKey, value: newValue) }
+    }
+
+    public static func evaluatePowerTransition(
+        quietOnBatteryEnabled: Bool,
+        wasOnBattery: Bool?,
+        isOnBattery: Bool,
+        activeCurveFanIDs: [Int],
+        suspendedFanIDs: Set<Int>
+    ) -> PowerFanTransition {
+        guard quietOnBatteryEnabled else {
+            return suspendedFanIDs.isEmpty ? .none : .restoreCurvesOnAC(Array(suspendedFanIDs).sorted())
+        }
+        if isOnBattery && wasOnBattery != true && !activeCurveFanIDs.isEmpty {
+            return .pauseCurvesOnBattery(activeCurveFanIDs.sorted())
+        }
+        if !isOnBattery && wasOnBattery == true && !suspendedFanIDs.isEmpty {
+            return .restoreCurvesOnAC(Array(suspendedFanIDs).sorted())
+        }
+        return .none
+    }
+
+    public func reconcilePowerSource(isOnBattery: Bool, fans: [Fan]) {
+        guard SMCHelper.shared.isInstalled, !fans.isEmpty else { return }
+        let activeCurveIDs = fans.filter { FanCurveConfig.load(fanId: $0.id).enabled }.map(\.id)
+
+        self.lock.lock()
+        let transition = Self.evaluatePowerTransition(
+            quietOnBatteryEnabled: Self.quietOnBatteryEnabled,
+            wasOnBattery: self.lastOnBattery,
+            isOnBattery: isOnBattery,
+            activeCurveFanIDs: activeCurveIDs,
+            suspendedFanIDs: self.suspendedCurvesForBattery
+        )
+        self.lastOnBattery = isOnBattery
+        switch transition {
+        case .pauseCurvesOnBattery(let ids):
+            self.suspendedCurvesForBattery.formUnion(ids)
+        case .restoreCurvesOnAC:
+            self.suspendedCurvesForBattery.removeAll()
+        case .none:
+            break
+        }
+        self.lock.unlock()
+
+        switch transition {
+        case .pauseCurvesOnBattery(let ids):
+            for id in ids {
+                var cfg = FanCurveConfig.load(fanId: id)
+                cfg.enabled = false
+                cfg.save(fanId: id)
+                Store.shared.set(key: "fan_\(id)_mode", value: FanMode.automatic.rawValue)
+                SMCHelper.shared.setFanMode(id, mode: FanMode.automatic.rawValue)
+                self.resetCache(for: id)
+            }
+            #if arch(arm64)
+            SMCHelper.shared.resetFanControl()
+            #endif
+            NotificationCenter.default.post(name: .remoteFanStateDidChange, object: nil, userInfo: ["action": "auto", "fanId": -1])
+        case .restoreCurvesOnAC(let ids):
+            for id in ids {
+                var cfg = FanCurveConfig.load(fanId: id)
+                cfg.enabled = true
+                cfg.save(fanId: id)
+                Store.shared.set(key: "fan_\(id)_mode", value: FanMode.forced.rawValue)
+                SMCHelper.shared.setFanMode(id, mode: FanMode.forced.rawValue)
+                self.resetCache(for: id)
+            }
+            NotificationCenter.default.post(name: .remoteFanStateDidChange, object: nil, userInfo: ["action": "curve", "fanId": -1])
+        case .none:
+            break
+        }
+    }
 
     public func setSleeping(_ isSleeping: Bool) {
         self.lock.lock()

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VERSION="${1:-1.0.0}"
+VERSION="${1:-1.2.0}"
 ARCH="$(uname -m)"
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_NAME="Vitals"
@@ -9,7 +9,8 @@ SLUG="vitals"
 APP_BUNDLE="$ROOT_DIR/dist/${APP_NAME}.app"
 RELEASE_DIR="$ROOT_DIR/dist/release"
 
-VITALS_VERSION="$VERSION" "$ROOT_DIR/scripts/build-app.sh"
+# Public release builds default to ad-hoc signing so third-party Macs do not reject an unknown local cert.
+VITALS_VERSION="$VERSION" VITALS_SIGN_IDENTITY="${VITALS_RELEASE_SIGN_IDENTITY:--}" "$ROOT_DIR/scripts/build-app.sh"
 
 rm -rf "$RELEASE_DIR"
 mkdir -p "$RELEASE_DIR"

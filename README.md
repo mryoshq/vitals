@@ -20,15 +20,23 @@
 
 ---
 
+## Showcase
+
+<div align="center">
+  <img alt="Vitals menu bar telemetry, active SMC fan curves, and Tailscale iPhone PWA with private ntfy alerts" src="assets/screenshots/vitals-showcase.png" width="880">
+</div>
+
+---
+
 ## Why Vitals?
 
 Vitals is a streamlined, de-bloated fork of [exelban/stats](https://github.com/exelban/stats) built to replace **both** a menu bar system monitor and a separate fan control app in one lightweight native binary:
 
 - **Ready out of the box**: Launches cleanly with dual CPU/GPU temperature stack (`Sensors`), `GPU %`, `CPU %`, and `RAM %` right in the menu bar.
-- **Active Fan Control + Sensor Curves**: Control Apple Silicon fans (`Auto`, `Manual` constant RPM slider, `Curve` sensor-based automatic ramp with configurable Start/Max °C + hysteresis deadband, `Off`, `Turbo`, and multi-fan sync). Fans automatically return to macOS automatic control on sleep and app exit.
+- **Active Fan Control + Sensor Curves**: Control Apple Silicon fans (`Auto`, `Manual` constant RPM slider, `Curve` sensor-based automatic ramp with configurable Start/Max °C + hysteresis deadband, `Off`, `Turbo`, multi-fan sync, and opt-in **Quiet fans on battery** auto-switching). Fans automatically return to macOS automatic control on sleep and app exit.
 - **Full Hardware Suite (Toggleable)**: CPU (P/E/S cores, frequency, top processes), GPU (IOReport render/tiler/utilization), RAM (pressure, swap, top processes), Sensors (SMC + Apple Silicon IOHID + IOReport watts + Fans), Disk (NVMe SMART + I/O), Network, Battery, Bluetooth, and World Clock.
 - **Zero Bloat & Zero Phone-Home**: Removed upstream cloud SaaS/MQTT remote telemetry, donation popups, custom updater endpoints, WidgetKit/Xcode extensions, legacy LaunchAtLogin helpers, and static LevelDB C++ archives (replaced with native macOS `SQLite3`).
-- **Optional Tailscale iPhone Dashboard & Private `ntfy` Alerts**: Opt-in self-hosted Go + Docker Compose relay (`relay/`) with zero-port-forwarding Tailscale HTTPS, live SSE mobile PWA, QuotaBar limits, opt-in remote fan presets (`Auto | Curve | Turbo`, off by default), and private `ntfy` overheat/RAM/battery/quota alerts.
+- **Optional Tailscale iPhone Dashboard & Private `ntfy` Alerts**: Opt-in self-hosted Go + Docker Compose relay (`relay/`) with zero-port-forwarding Tailscale HTTPS, live SSE mobile PWA with top CPU/RAM processes, QuotaBar active Claude session & limits, offline sleep card (Service Worker), opt-in remote fan presets (`Auto | Curve | Turbo`, off by default), and actionable private `ntfy` overheat/RAM/battery/quota alerts.
 - **Compiles with Apple Command Line Tools Only**: No full `Xcode.app` required — builds cleanly with `swift build` and `swift test`.
 
 ---
@@ -91,7 +99,7 @@ swift test
 To build release `.dmg`, `.zip`, `SHA256SUMS.txt`, and the Homebrew Cask formula:
 
 ```bash
-./scripts/release.sh 1.1.0
+./scripts/release.sh 1.2.0
 ```
 
 ---
@@ -99,6 +107,6 @@ To build release `.dmg`, `.zip`, `SHA256SUMS.txt`, and the Homebrew Cask formula
 ## License, Attribution & Contributing
 
 - **Upstream Origin**: Vitals is a streamlined fork of [Stats](https://github.com/exelban/stats) by **Serhiy Mytrovtsiy** (forked from commit `e10ebfc7`). See [ACKNOWLEDGMENTS.md](ACKNOWLEDGMENTS.md) for the full fork lineage and summary of modifications.
-- **Contributing**: See [CONTRIBUTING.md](CONTRIBUTING.md) for SwiftPM/Docker development commands and engineering guidelines.
+- **Contributing**: See [CONTRIBUTING.md](CONTRIBUTING.md) and [CHANGELOG.md](CHANGELOG.md).
 - **Security & Privacy**: See [SECURITY.md](SECURITY.md) for SMC helper scoping and Tailscale relay security details.
 - **License**: Released under the [MIT License](LICENSE).

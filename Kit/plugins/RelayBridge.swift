@@ -124,6 +124,20 @@ public struct RelayDiskSnapshot: Codable, Equatable {
     }
 }
 
+public struct RelayProcessSnapshot: Codable, Equatable {
+    public var pid: Int
+    public var name: String
+    public var cpuPercent: Double
+    public var memMB: Double
+
+    public init(pid: Int, name: String, cpuPercent: Double = 0, memMB: Double = 0) {
+        self.pid = pid
+        self.name = name
+        self.cpuPercent = cpuPercent
+        self.memMB = memMB
+    }
+}
+
 public struct RelayVitalsSnapshot: Codable, Equatable {
     public var host: String
     public var sentAt: Date
@@ -134,6 +148,8 @@ public struct RelayVitalsSnapshot: Codable, Equatable {
     public var battery: RelayBatterySnapshot
     public var network: RelayNetworkSnapshot
     public var disk: RelayDiskSnapshot
+    public var topCpu: [RelayProcessSnapshot]
+    public var topRam: [RelayProcessSnapshot]
     public var remoteControlEnabled: Bool
 
     public init(
@@ -146,6 +162,8 @@ public struct RelayVitalsSnapshot: Codable, Equatable {
         battery: RelayBatterySnapshot = RelayBatterySnapshot(),
         network: RelayNetworkSnapshot = RelayNetworkSnapshot(),
         disk: RelayDiskSnapshot = RelayDiskSnapshot(),
+        topCpu: [RelayProcessSnapshot] = [],
+        topRam: [RelayProcessSnapshot] = [],
         remoteControlEnabled: Bool = false
     ) {
         self.host = host
@@ -157,6 +175,8 @@ public struct RelayVitalsSnapshot: Codable, Equatable {
         self.battery = battery
         self.network = network
         self.disk = disk
+        self.topCpu = topCpu
+        self.topRam = topRam
         self.remoteControlEnabled = remoteControlEnabled
     }
 }
@@ -208,9 +228,12 @@ public final class RelayBridge {
     private var battery = RelayBatterySnapshot()
     private var network = RelayNetworkSnapshot()
     private var disk = RelayDiskSnapshot()
+    private var topCpu: [RelayProcessSnapshot] = []
+    private var topRam: [RelayProcessSnapshot] = []
 
     private var lastBatteryUpdate: Date?
     private var lastDiskUpdate: Date?
+    private var lastProcessUpdate: Date?
     private var lastExecutedCommandID: String?
     private var statusMessageValue: String = "Disabled"
 
@@ -405,10 +428,16 @@ public final class RelayBridge {
             battery: self.battery,
             network: self.network,
             disk: self.disk,
+            topCpu: self.topCpu,
+            topRam: self.topRam,
             remoteControlEnabled: remoteAllowed
         )
         self.lock.unlock()
         return snap
+    }
+
+    public func isRunningOnBattery() -> Bool {
+        self.isCurrentlyOnBattery()
     }
 
     // MARK: - Lifecycle
@@ -641,6 +670,7 @@ public final class RelayBridge {
         self.lock.lock()
         let batteryStale = self.lastBatteryUpdate == nil || now.timeIntervalSince(self.lastBatteryUpdate!) > 30
         let diskStale = self.lastDiskUpdate == nil || now.timeIntervalSince(self.lastDiskUpdate!) > 60
+        let procsStale = self.lastProcessUpdate == nil || now.timeIntervalSince(self.lastProcessUpdate!) > 12
         self.lock.unlock()
 
         if batteryStale, let fallbackBat = Self.readIOPSPrimaryBattery() {
@@ -656,6 +686,61 @@ public final class RelayBridge {
             self.disk.freeGB = fallbackDisk.freeGB
             self.lastDiskUpdate = now
             self.lock.unlock()
+        }
+
+        if procsStale, let procs = Self.readTopProcessesSnapshot() {
+            self.lock.lock()
+            self.topCpu = procs.topCpu
+            self.topRam = procs.topRam
+            self.lastProcessUpdate = now
+            self.lock.unlock()
+        }
+    }
+
+    /// Parses `/bin/ps -Aceo pid=,pcpu=,rss=,comm=` output cleanly into top-5 CPU and RAM lists.
+    /// Uses basename-only `comm` (never `args`) so command-line tokens or paths never leave the Mac.
+    public static func parseTopProcessesOutput(_ output: String, limit: Int = 5) -> (topCpu: [RelayProcessSnapshot], topRam: [RelayProcessSnapshot]) {
+        var all: [RelayProcessSnapshot] = []
+        output.enumerateLines { line, _ in
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard !trimmed.isEmpty else { return }
+            let parts = trimmed.split(maxSplits: 3, omittingEmptySubsequences: true, whereSeparator: { $0.isWhitespace })
+            guard parts.count == 4,
+                  let pid = Int(parts[0]),
+                  let cpu = Double(parts[1]),
+                  let rssKB = Double(parts[2]) else { return }
+            let rawName = String(parts[3]).trimmingCharacters(in: .whitespaces)
+            let cleanName = (rawName as NSString).lastPathComponent
+            guard !cleanName.isEmpty else { return }
+            all.append(RelayProcessSnapshot(
+                pid: pid,
+                name: cleanName,
+                cpuPercent: max(0, cpu).rounded(toPlaces: 1),
+                memMB: max(0, rssKB / 1024.0).rounded(toPlaces: 1)
+            ))
+        }
+        let topCpu = Array(all.sorted { $0.cpuPercent > $1.cpuPercent }.prefix(limit))
+        let topRam = Array(all.sorted { $0.memMB > $1.memMB }.prefix(limit))
+        return (topCpu, topRam)
+    }
+
+    private static func readTopProcessesSnapshot() -> (topCpu: [RelayProcessSnapshot], topRam: [RelayProcessSnapshot])? {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/ps")
+        process.arguments = ["-Aceo", "pid=,pcpu=,rss=,comm="]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            guard process.terminationStatus == 0, let text = String(data: data, encoding: .utf8) else {
+                return nil
+            }
+            return Self.parseTopProcessesOutput(text, limit: 5)
+        } catch {
+            return nil
         }
     }
 

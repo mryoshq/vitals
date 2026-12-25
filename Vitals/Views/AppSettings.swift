@@ -50,6 +50,7 @@ class ApplicationSettings: NSStackView, NSTextFieldDelegate {
     private var relayURLField: NSTextField?
     private var relayTokenField: NSSecureTextField?
     private var relayRemoteSwitch: NSSwitch?
+    private var fanBatteryQuietSwitch: NSSwitch?
     private var relayTestButton: NSButton?
     private var fanHelperView: PreferencesSection?
     private let moduleSelector: ModuleSelectorView = ModuleSelectorView()
@@ -166,6 +167,11 @@ class ApplicationSettings: NSStackView, NSTextFieldDelegate {
             state: RelayBridge.shared.remoteControlEnabled
         )
         relayRemoteSwitch.toolTip = "Off by default. Requires Vitals fan helper on this Mac and VITALS_CONTROL_TOKEN on the relay server."
+        let fanBatteryQuietSwitch = self.switchView(
+            action: #selector(self.toggleFanBatteryQuiet(_:)),
+            state: Store.shared.bool(key: "fan_quiet_on_battery", defaultValue: false)
+        )
+        fanBatteryQuietSwitch.toolTip = "Automatically switches active fan curves to quiet macOS Auto on battery, then restores Curve when plugged back in."
         let relayTestButton = self.buttonView(#selector(self.testRelayPush(_:)), text: "Test Push")
 
         self.relayEnabledSwitch = relayEnabledSwitch
@@ -173,17 +179,19 @@ class ApplicationSettings: NSStackView, NSTextFieldDelegate {
         self.relayURLField = relayURLField
         self.relayTokenField = relayTokenField
         self.relayRemoteSwitch = relayRemoteSwitch
+        self.fanBatteryQuietSwitch = fanBatteryQuietSwitch
         self.relayTestButton = relayTestButton
 
         let relaySection = PreferencesSection(
-            title: "Tailscale Relay",
+            title: "Tailscale Relay & Fan Automation",
             subtitle: RelayBridge.shared.statusMessage,
             [
-                PreferencesRow("Enable live relay", "Pushes stats every 3s on AC (10s on battery)", component: relayEnabledSwitch),
+                PreferencesRow("Enable live relay", "Pushes stats + top processes every 3s on AC (10s on battery)", component: relayEnabledSwitch),
                 PreferencesRow("Display name", component: relayHostField),
                 PreferencesRow("Relay URL", component: relayURLField),
                 PreferencesRow("Ingest token", component: relayTokenField),
                 PreferencesRow("Allow remote fan control", "Auto / Curve / Turbo presets (off by default)", component: relayRemoteSwitch),
+                PreferencesRow("Quiet fans on battery", "Switch Curve to Auto on battery and restore on AC power", component: fanBatteryQuietSwitch),
                 PreferencesRow("Connection check", component: relayTestButton)
             ]
         )
@@ -265,6 +273,7 @@ class ApplicationSettings: NSStackView, NSTextFieldDelegate {
         self.relayURLField?.stringValue = RelayBridge.shared.relayURL
         self.relayTokenField?.stringValue = RelayBridge.shared.ingestToken
         self.relayRemoteSwitch?.state = RelayBridge.shared.remoteControlEnabled ? .on : .off
+        self.fanBatteryQuietSwitch?.state = Store.shared.bool(key: "fan_quiet_on_battery", defaultValue: false) ? .on : .off
         self.relaySection?.setSubtitle(RelayBridge.shared.statusMessage)
     }
 
@@ -452,6 +461,10 @@ class ApplicationSettings: NSStackView, NSTextFieldDelegate {
     @objc private func toggleRelayRemoteControl(_ sender: NSSwitch) {
         self.commitRelayFields()
         RelayBridge.shared.remoteControlEnabled = sender.state == .on
+    }
+
+    @objc private func toggleFanBatteryQuiet(_ sender: NSSwitch) {
+        Store.shared.set(key: "fan_quiet_on_battery", value: sender.state == .on)
     }
 
     @objc private func testRelayPush(_ sender: NSButton) {

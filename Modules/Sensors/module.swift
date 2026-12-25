@@ -113,6 +113,11 @@ public class Sensors: Module {
     private func usageCallback(_ raw: Sensors_List?) {
         guard let value = raw, self.enabled else { return }
         
+        let physicalFans = value.sensors.compactMap { $0 as? Fan }.filter { !$0.isComputed && $0.maxSpeed > $0.minSpeed }
+        FanCurveController.shared.reconcilePowerSource(
+            isOnBattery: RelayBridge.shared.isRunningOnBattery(),
+            fans: physicalFans
+        )
         FanCurveController.shared.evaluate(sensors: value.sensors)
         self.publishToRelay(value.sensors)
         self.popupView.usageCallback(value.sensors)

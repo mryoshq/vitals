@@ -187,3 +187,70 @@ func TestRelayAuthIngestAndFanCommandDelivery(t *testing.T) {
 		t.Fatalf("expected empty command after delivery, got %+v", resp.Command)
 	}
 }
+
+func TestActionableNtfyHeadersTopProcessesAndPaceWarning(t *testing.T) {
+	var gotClick, gotActions, gotBody string
+	ntfyStub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotClick = r.Header.Get("Click")
+		gotActions = r.Header.Get("Actions")
+		buf := new(bytes.Buffer)
+		_, _ = buf.ReadFrom(r.Body)
+		gotBody = buf.String()
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer ntfyStub.Close()
+
+	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+	engine := NewAlertEngine(AlertConfig{
+		NtfyURL:             ntfyStub.URL,
+		NtfyTopic:           "vitals-alerts",
+		DashboardURL:        "https://example.ts.net",
+		OverheatTempC:       90,
+		OverheatDuration:    30 * time.Second,
+		RAMCriticalDuration: 30 * time.Second,
+		LowBatteryPercent:   15,
+		QuotaLowPercent:     20,
+		Cooldown:            15 * time.Minute,
+	}, nil)
+	engine.nowFunc = func() time.Time { return now }
+
+	hot := VitalsSnapshot{
+		Host:   "MacBook Pro",
+		CPU:    CPUSnapshot{Total: 95, TempC: 94},
+		GPU:    GPUSnapshot{Utilization: 30, TempC: 72},
+		RAM:    RAMSnapshot{UsedGB: 14, TotalGB: 18, Percent: 78, Pressure: "normal"},
+		TopCPU: []ProcessSnapshot{{PID: 42, Name: "swift-frontend", CPUPercent: 184}},
+	}
+	engine.EvaluateVitals(context.Background(), hot)
+	now = now.Add(35 * time.Second)
+	engine.EvaluateVitals(context.Background(), hot)
+
+	if gotClick != "https://example.ts.net" {
+		t.Fatalf("expected Click header, got %q", gotClick)
+	}
+	if !strings.Contains(gotActions, "Open Dashboard") {
+		t.Fatalf("expected Actions header with Open Dashboard, got %q", gotActions)
+	}
+	if !strings.Contains(gotBody, "Top: swift-frontend (184%)") {
+		t.Fatalf("expected top CPU process in overheat alert body, got %q", gotBody)
+	}
+
+	// Pace warning event forwarded once and deduplicated by ID.
+	pacePayload := QuotaBarPayload{
+		Alerts: []QuotaAlertEventPayload{{
+			ID:       "claude::five_hour-pace-1000",
+			Kind:     "paceWarning",
+			Provider: "claude",
+			Title:    "Claude 5-Hour Session burning fast (58% left)",
+			Body:     "~1h 12m at pace (Resets in 3h 40m)",
+		}},
+	}
+	msgs := engine.EvaluateQuotaBar(context.Background(), pacePayload)
+	if len(msgs) != 1 || msgs[0].Tags != "chart_with_upwards_trend,warning" {
+		t.Fatalf("expected single paceWarning alert, got %+v", msgs)
+	}
+	dup := engine.EvaluateQuotaBar(context.Background(), pacePayload)
+	if len(dup) != 0 {
+		t.Fatalf("expected paceWarning deduplication, got %+v", dup)
+	}
+}

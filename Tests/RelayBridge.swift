@@ -78,4 +78,19 @@ struct RelayBridgeTests {
         let badCmd = RelayFanCommand(id: "cmd-99", action: "off", fanId: 0)
         #expect(badCmd.isValidAction == false)
     }
+
+    @Test func parsesTopProcessesWithBasenameOnlyAndSortsByCPUAndRAM() {
+        let sample = """
+          101  12.4   204800 /Applications/Vitals.app/Contents/MacOS/Vitals
+          202 184.6   512000 swift-frontend
+          303   4.2  2097152 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
+          404   0.5    65536 /usr/sbin/WindowServer
+        """
+        let parsed = RelayBridge.parseTopProcessesOutput(sample, limit: 2)
+        #expect(parsed.topCpu.count == 2)
+        #expect(parsed.topCpu[0].name == "swift-frontend")
+        #expect(parsed.topCpu[0].cpuPercent == 184.6)
+        #expect(parsed.topRam[0].name == "Google Chrome")
+        #expect(parsed.topRam[0].memMB == 2048.0)
+    }
 }
