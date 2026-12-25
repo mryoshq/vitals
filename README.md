@@ -96,6 +96,9 @@ To build release `.dmg`, `.zip`, `SHA256SUMS.txt`, and the Homebrew Cask formula
 
 ---
 
-## License & Attribution
+## License, Attribution & Contributing
 
-Released under the [MIT License](LICENSE). Forked from [exelban/stats](https://github.com/exelban/stats) by Serhiy Mytrovtsiy.
+- **Upstream Origin**: Vitals is a streamlined fork of [Stats](https://github.com/exelban/stats) by **Serhiy Mytrovtsiy** (forked from commit `e10ebfc7`). See [ACKNOWLEDGMENTS.md](ACKNOWLEDGMENTS.md) for the full fork lineage and summary of modifications.
+- **Contributing**: See [CONTRIBUTING.md](CONTRIBUTING.md) for SwiftPM/Docker development commands and engineering guidelines.
+- **Security & Privacy**: See [SECURITY.md](SECURITY.md) for SMC helper scoping and Tailscale relay security details.
+- **License**: Released under the [MIT License](LICENSE).
